@@ -1164,6 +1164,7 @@ function scontrinoHTML(o, stampa) {
       <div class="sc-sep"></div>
       <div class="sc-riga sc-som"><span></span><span class="sc-nome">Subtotale (${pezzi} ${pezzi === 1 ? "pezzo" : "pezzi"})</span><span class="sc-pr">${euro(o.sub != null ? o.sub : o.totale)}</span></div>
       ${o.sconto && o.sconto.meno ? `<div class="sc-riga sc-som sc-sconto"><span></span><span class="sc-nome"><span>${esc(o.sconto.nome)}</span> ${esc(o.sconto.perc)}%</span><span class="sc-pr">−${euro(o.sconto.meno)}</span></div>` : ""}
+      ${o.creatore ? `<div class="sc-riga sc-som sc-sconto"><span></span><span class="sc-nome"><span>Codice creatore</span> <span class="notranslate">${esc(o.creatore.codice)}</span></span><span class="sc-pr">−${euro(o.creatore.meno)}</span></div>` : ""}
       ${casa ? `<div class="sc-riga sc-som"><span></span><span class="sc-nome">Consegna</span><span class="sc-pr">${o.consegna == null ? "al rider" : euro(o.consegna)}</span></div>` : ""}
       <div class="sc-totale"><span>TOTALE</span><b>€ ${euro(o.totale)}${casa && o.consegna == null ? " + consegna" : ""}</b></div>
       <p class="sc-paga">Pagamento ${casa ? "alla consegna" : "alla cassa quando ritiri"}</p>
@@ -1280,7 +1281,8 @@ function disegnaCarrello() {
   const zona = null, costo = 0;
   const F = famAtt(), mancano = F ? Math.max(0, F.piatti - pezzi()) : 0;
   const sub = F ? F.prezzo : subtotale(), perc = percSconto(), meno = perc ? Math.round(sub * perc) / 100 : 0;
-  const tot = Math.round((sub - meno + costo) * 100) / 100;
+  const menoCr = d.cr ? Math.min(d.cr.sconto || 0, Math.round((sub - meno) * 100) / 100) : 0;   // codice creatore
+  const tot = Math.round((sub - meno - menoCr + costo) * 100) / 100;
   const giorni = giorniOrdine();
   if (!giorni.includes(d.data) || !fasceGiorno(d.data).slots.length) d.data = giorni.find((g) => fasceGiorno(g).slots.length) || "";
   const tutti = d.data ? fasceGiorno(d.data).slots : [], punta = false;
@@ -1326,8 +1328,13 @@ function disegnaCarrello() {
     ${F && F.bibite ? `<div class="field"><label for="o-bib">Bibite in lattina incluse (${F.bibite})</label><input class="input" id="o-bib" placeholder="Coca-Cola, Fanta, Sprite…" value="${esc(d.bibita || "")}"></div>` : ""}
     ${!user && promoOnline() ? `<p class="ord-risparmio">🎉 Primo ordine dal sito? Hai il 10% di sconto: lo calcoliamo quando invii.</p>` : ""}
     <div class="field"><label for="o-note">Note (facoltativo)</label><textarea class="input" id="o-note" placeholder="Allergie, menu Family, bacchette…">${esc(d.note || "")}</textarea></div>
+    <div class="field"><label for="o-cod">Codice creatore (facoltativo)</label>
+      <div class="cod-row"><input class="input notranslate" id="o-cod" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${esc(d.cr ? d.cr.codice : d.codice || "")}" ${d.cr ? "readonly" : ""}>
+      <button class="btn btn-ghost btn-sm" type="button" id="o-cod-ok">${d.cr ? "Togli" : "Applica"}</button></div>
+      <p class="error" id="o-cod-err" hidden></p></div>
     <div class="ord-sum">
       <div><span>${F ? esc(F.nome) : "Piatti"}</span><span>€ ${euro(sub)}</span></div>
+      ${d.cr ? `<div class="ord-sconto"><span>🤝 <span>Codice creatore</span> <span class="notranslate">${esc(d.cr.codice)}</span></span><span>− € ${euro(menoCr)}</span></div>` : ""}
       ${perc ? `<div class="ord-sconto"><span>🎉 ${nomeSconto()} ${perc}%</span><span>− € ${euro(meno)}</span></div>` : ""}
       ${consegna ? `<div><span>Consegna</span><span>al rider (€ 1–5)</span></div>` : ""}
       <div class="cs-total"><span>Totale</span><b>€ ${euro(tot)}${consegna ? " + consegna" : ""}</b></div>
@@ -1347,7 +1354,8 @@ function disegnaCarrello() {
     if ($("#o-ind")) d.indirizzo = $("#o-ind").value;
     d.nome = $("#o-nome").value; d.telefono = $("#o-tel").value; d.note = $("#o-note").value;
     if ($("#o-bib")) d.bibita = $("#o-bib").value;
-    store.set("yugo-ordine-dati", { ...d, note: "" });
+    if ($("#o-cod") && !d.cr) d.codice = $("#o-cod").value;
+    store.set("yugo-ordine-dati", { ...d, note: "", cr: null, codice: "" });
   };
   body.querySelectorAll("[data-modo-ord]").forEach((b) => b.onclick = () => { leggi(); d.modo = b.dataset.modoOrd; disegnaCarrello(); });
   if ($("#o-zona")) $("#o-zona").onchange = () => { leggi(); disegnaCarrello(); };
@@ -1425,6 +1433,16 @@ function disegnaCarrello() {
     const li = btn.closest("li"), r = carrello[li.dataset.k]; if (!r) return;
     leggi(); cambiaQta(r, Number(btn.dataset.d)); disegnaCarrello(); ridisegnaQta();
   };
+  $("#o-cod-ok").onclick = async () => {
+    leggi();
+    const e = $("#o-cod-err"); e.hidden = true;
+    if (d.cr) { d.cr = null; d.codice = ""; return disegnaCarrello(); }
+    const k = (d.codice || "").trim();
+    if (!k) { e.textContent = "Scrivi il codice."; e.hidden = false; return; }
+    $("#o-cod-ok").disabled = true;
+    try { const r = await api("/collab/verifica", { codice: k, data: d.data }); d.cr = { codice: r.codice, sconto: r.sconto }; disegnaCarrello(); }
+    catch (x) { e.textContent = x.message; e.hidden = false; $("#o-cod-ok").disabled = false; }
+  };
   if ($("#o-je")) $("#o-je").onclick = async () => {
     leggi();
     const lista = righeCarrello().map((r) => `${r.q}× ${r.nome}${r.n != null ? ` (n. ${r.n})` : ""}`).join("\n");
@@ -1450,18 +1468,19 @@ function disegnaCarrello() {
       const ordine = { modo: d.modo, zona: "", indirizzo: consegna ? indirizzoPieno : "", ora: d.ora, data: d.data,
         ...(consegna && d.dist && d.dist.km != null && d.dist.ind === d.indirizzo.trim() ? { km: d.dist.km, trovato: d.dist.dove } : {}),
         ...(consegna && d.dist && d.dist.paese && d.dist.ind === d.indirizzo.trim() ? { paese: d.dist.paese } : {}),
-        nome: d.nome, telefono: d.telefono,
+        nome: d.nome, telefono: d.telefono, ...(d.cr ? { codice: d.cr.codice } : {}),
         note: (consegna && distForzato ? (distQui.numeroNo ? "⚠️ NUMERO CIVICO NON TROVATO nello stradario: verificare con il cliente. " : "⚠️ VIA NON TROVATA nello stradario: verificare con il cliente. ") : "") + (F && F.bibite ? `Bibite: ${(d.bibita || "").trim()}. ` : "") + d.note,
         righe: (F ? [{ n: null, nome: F.nome, prezzo: F.prezzo, q: 1 }] : []).concat(righeCarrello().map(({ n, nome, prezzo, q }) => ({ n, nome, prezzo: F ? 0 : prezzo, q }))) };
       const res = DEMO ? { ok: true, numero: Math.floor(Math.random() * 90) + 10 } : await api("/ordine", { idToken: user && backend ? await backend.token().catch(() => "") : "", lang: (window.YUGO_I18N && window.YUGO_I18N.lang) || "it", ...ordine });
-      carrello = {}; salvaCarrello(); aggiornaBarra(); ridisegnaQta();
+      carrello = {}; salvaCarrello(); aggiornaBarra(); ridisegnaQta(); d.cr = null; d.codice = "";
       SCONTI = null; caricaSconti(true);
       if (F) { FAM = null; store.set("yugo-family", null); disegnaFamily(); menuReset(); }
       const traccia = { numero: res.numero, telefono: d.telefono, data: d.data || isoDate(new Date()), ora: d.ora, modo: d.modo, nome: d.nome.split(" ")[0], creato: Date.now(),
         cosa: ordine.righe.map((r) => `${r.q}× ${r.nome}`).slice(0, 6), totale: res.totale != null ? res.totale : tot,
         // per lo scontrino
         righe: ordine.righe, famiglia: F ? F.nome : "", sub, consegna: consegna ? null : 0, zona: "", indirizzo: consegna ? ordine.indirizzo : "",
-        sconto: res.sconto ? { nome: nomeSconto(), perc: res.sconto.perc, meno: res.sconto.meno } : perc ? { nome: nomeSconto(), perc, meno } : null, note: ordine.note || "" };
+        sconto: res.sconto ? { nome: nomeSconto(), perc: res.sconto.perc, meno: res.sconto.meno } : perc ? { nome: nomeSconto(), perc, meno } : null, note: ordine.note || "",
+        creatore: res.creatore && res.creatore.meno ? res.creatore : null };
       store.set("yugo-ultimo-ordine", traccia);
       if (pushOk() && Notification.permission === "granted") attivaNotifiche(false).catch(() => {});   // già permesse: le colleghiamo anche a questo ordine
       body.innerHTML = `<div class="ord-ok">
