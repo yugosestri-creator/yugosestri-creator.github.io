@@ -1218,8 +1218,8 @@ async function collabDati(env, body, ip) {
   }
   await env.DB.prepare("DELETE FROM collab_tent WHERE ip = ?").bind(ip).run();
   const r = await collabRiepilogo(env, c);
-  r.usi = r.usi.map(({ giorno, importo, persone, guad }) => ({ giorno, importo, persone, guad }));
-  delete r.id; delete r.note;
+  r.usi = r.usi.map(({ giorno, persone, guad }) => ({ giorno, persone, guad }));
+  delete r.id; delete r.note; delete r.importo;   // al collaboratore non diciamo quanto hanno speso
   return { ok: true, collab: r };
 }
 
