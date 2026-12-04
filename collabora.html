@@ -79,7 +79,7 @@ function mostra(c) {
   $("#app").innerHTML = `
     <div class="card">
       <h1>Ciao ${esc(c.nome)}! <span class="tag ${c.attiva ? "ok" : "off"}">${c.attiva ? "Attiva" : "Non attiva"}</span></h1>
-      <p class="muted">Collaborazione dal ${dataIt(c.dal)} al ${dataIt(c.al)} · guadagni il <strong>${perc}%</strong> su ogni conto.</p>
+      <p class="muted">Collaborazione dal ${dataIt(c.dal)} al ${dataIt(c.al)} · guadagni il <strong>${perc}%</strong> su ogni conto.${c.sconto > 0 ? ` Chi ordina dal sito con il tuo codice ha <strong>${euro(c.sconto)}</strong> di sconto.` : ""}</p>
       <div class="codice"><b>${esc(c.codice)}</b><span>Il tuo codice: chi viene da Yugo lo dice alla cassa</span></div>
     </div>
     <div class="card">
