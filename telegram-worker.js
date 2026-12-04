@@ -1249,9 +1249,11 @@ async function gestAzione(env, body) {
   if (az === "collab-modifica") {
     const c = await env.DB.prepare("SELECT * FROM collab WHERE id = ?").bind(id).first(); if (!c) throw new Errore("Collaborazione non trovata.", 404);
     const al = /^\d{4}-\d{2}-\d{2}$/.test(body.al) ? body.al : c.al;
+    const dal = /^\d{4}-\d{2}-\d{2}$/.test(body.dal) ? body.dal : c.dal;
+    if (al < dal) throw new Errore("La fine deve essere dopo l'inizio.");
     const perc = body.perc != null && body.perc !== "" ? Math.round(Number(String(body.perc).replace(",", ".")) * 100) / 100 : c.perc;
     if (!(perc > 0 && perc <= 50)) throw new Errore("Percentuale non valida.");
-    await env.DB.prepare("UPDATE collab SET al = ?, perc = ? WHERE id = ?").bind(al, perc, id).run();
+    await env.DB.prepare("UPDATE collab SET dal = ?, al = ?, perc = ? WHERE id = ?").bind(dal, al, perc, id).run();
     return { ok: true };
   }
   if (az === "collab-elimina") {
