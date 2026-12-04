@@ -55,7 +55,7 @@ window.YUGO_CONFIG = {
       "Piatti 155 e 156: una sola volta",
       "Consegna 12:00–14:30 e 19:00–22:00 · ordine minimo € 20",
       "Costo consegna: Sestri Levante € 1 · Riva Trigoso € 2,50 · Casarza Ligure € 3,50 · Moneglia € 5",
-      "Ordini e prenotazioni: da oggi fino a 5 giorni in anticipo"
+      "Ordini: fino a 5 giorni in anticipo · Prenotazioni: fino a 3 mesi in anticipo"
     ],
 
     orari: [
@@ -75,7 +75,7 @@ window.YUGO_CONFIG = {
     ],
     giorniChiusi: [2], // 0 = domenica … 2 = martedì
     maxPersone: 12,
-    giorniPrenotabili: 5,    // si prenota da oggi fino a 5 giorni dopo
+    giorniPrenotabili: 92,   // si prenota da oggi fino a 3 mesi dopo
 
     notaMenuCasa: "Prezzi del menu da asporto e consegna.",
     notaMenuRistorante: "Prezzi alla carta. Coperto € 2,00.",
