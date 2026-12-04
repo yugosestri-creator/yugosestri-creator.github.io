@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Collaborazione · Yugo</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0b1d3d">
+<link rel="icon" type="image/png" href="icon-192.png">
+<style>
+  :root { --bg: #071430; --card: #0f2147; --fg: #f3efe6; --muted: #a9b3c9; --gold: #c9a55a; --line: rgba(255,255,255,.1); --ok: #5fd08f; --err: #ff8f86; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: radial-gradient(1200px 600px at 50% -10%, #12306a 0%, var(--bg) 60%); color: var(--fg); font: 16px/1.5 -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+  .wrap { max-width: 480px; margin: 0 auto; padding: 28px 16px 60px; }
+  .logo { display: block; height: 40px; margin: 0 auto 6px; }
+  .sub { text-align: center; color: var(--gold); letter-spacing: .18em; font-size: 12px; font-weight: 700; text-transform: uppercase; margin: 0 0 22px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 18px; margin-bottom: 12px; }
+  h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 0 0 10px; }
+  .muted { color: var(--muted); font-size: 14px; }
+  label { display: block; font-size: 13px; color: var(--muted); font-weight: 600; margin-bottom: 6px; }
+  input { width: 100%; min-height: 50px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255,255,255,.06); color: var(--fg); font: 600 18px inherit; letter-spacing: .08em; }
+  input:focus { outline: 2px solid var(--gold); outline-offset: 1px; }
+  button { width: 100%; min-height: 50px; margin-top: 12px; border: 0; border-radius: 12px; background: var(--gold); color: #10162b; font: 700 16px inherit; cursor: pointer; }
+  button.ghost { background: transparent; border: 1px solid var(--line); color: var(--fg); font-weight: 600; }
+  button:disabled { opacity: .6; }
+  .err { color: var(--err); font-size: 14px; min-height: 20px; margin: 8px 0 0; }
+  .codice { text-align: center; padding: 14px; border: 2px dashed var(--gold); border-radius: 14px; margin: 12px 0 4px; }
+  .codice b { display: block; font-size: 34px; letter-spacing: .12em; color: var(--gold); }
+  .codice span { font-size: 13px; color: var(--muted); }
+  .tag { display: inline-block; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; margin-left: 6px; vertical-align: middle; }
+  .tag.ok { background: rgba(95,208,143,.16); color: var(--ok); } .tag.off { background: rgba(255,143,134,.16); color: var(--err); }
+  .big { text-align: center; padding: 6px 0 2px; }
+  .big b { display: block; font-size: 42px; color: var(--ok); letter-spacing: -.5px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+  .grid div { background: rgba(255,255,255,.04); border: 1px solid var(--line); border-radius: 12px; padding: 10px 6px; text-align: center; }
+  .grid b { display: block; font-size: 20px; } .grid span { font-size: 12px; color: var(--muted); }
+  .riga { display: flex; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 15px; }
+  .riga:first-of-type { border-top: 0; }
+  .riga .g { color: var(--ok); font-weight: 700; white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <img class="logo" src="logo-word.webp" alt="Yugo">
+  <p class="sub">Collaborazioni</p>
+  <div id="app"></div>
+</div>
+<script>
+const WORKER = "https://yugo-bot.yugosestri.workers.dev";
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const euro = (n) => "€ " + (Number(n) || 0).toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const dataIt = (k) => (k || "").split("-").reverse().join("/");
+const salva = (v) => { try { v ? sessionStorage.setItem("yugo-collab", v) : sessionStorage.removeItem("yugo-collab"); } catch {} };
+const letto = () => { try { return sessionStorage.getItem("yugo-collab") || ""; } catch { return ""; } };
+
+function login(err) {
+  $("#app").innerHTML = `<form class="card" id="f">
+    <h1>Ciao! 👋</h1>
+    <p class="muted">Scrivi la password che ti ha dato Yugo per vedere quante persone hai portato e quanto hai guadagnato.</p>
+    <label for="pw" style="margin-top:14px">Password</label>
+    <input id="pw" autocomplete="current-password" autocapitalize="none" spellcheck="false" placeholder="xxxx-xxxx" required>
+    <button id="go">Entra</button>
+    <p class="err" id="e">${esc(err || "")}</p>
+  </form>`;
+  $("#f").onsubmit = (e) => { e.preventDefault(); entra($("#pw").value); };
+}
+async function entra(pw) {
+  if ($("#go")) $("#go").disabled = true;
+  try {
+    const r = await fetch(WORKER + "/collab/dati", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: pw }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.errore || "Errore, riprova.");
+    salva(pw); mostra(d.collab);
+  } catch (x) { salva(""); login(x.message); }
+}
+function mostra(c) {
+  const perc = String(c.perc).replace(".", ",");
+  $("#app").innerHTML = `
+    <div class="card">
+      <h1>Ciao ${esc(c.nome)}! <span class="tag ${c.attiva ? "ok" : "off"}">${c.attiva ? "Attiva" : "Non attiva"}</span></h1>
+      <p class="muted">Collaborazione dal ${dataIt(c.dal)} al ${dataIt(c.al)} · guadagni il <strong>${perc}%</strong> su ogni conto.</p>
+      <div class="codice"><b>${esc(c.codice)}</b><span>Il tuo codice: chi viene da Yugo lo dice alla cassa</span></div>
+    </div>
+    <div class="card">
+      <div class="big"><span class="muted">Hai guadagnato</span><b>${euro(c.guadagno)}</b></div>
+      <div class="grid">
+        <div><b>${c.visite}</b><span>Visite</span></div>
+        <div><b>${c.persone}</b><span>Persone</span></div>
+        <div><b>${euro(c.importo).replace(",00", "")}</b><span>Hanno speso</span></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>📅 Le visite con il tuo codice</h2>
+      ${c.usi.length ? c.usi.map((u) => `<div class="riga"><span>${dataIt(u.giorno)} · ${u.persone} ${u.persone === 1 ? "persona" : "persone"} · ${euro(u.importo)}</span><span class="g">+ ${euro(u.guad)}</span></div>`).join("")
+        : `<p class="muted">Ancora nessuna. Condividi il tuo codice <strong>${esc(c.codice)}</strong>: appena qualcuno lo usa, lo vedi qui.</p>`}
+    </div>
+    <button class="ghost" id="agg">↻ Aggiorna</button>
+    <button class="ghost" id="esci">Esci</button>`;
+  $("#agg").onclick = () => entra(letto());
+  $("#esci").onclick = () => { salva(""); login(); };
+}
+letto() ? entra(letto()) : login();
+</script>
+</body>
+</html>
