@@ -381,6 +381,7 @@ function messaggioCollab(x) {
   const url = location.origin + location.pathname.replace(/gestore\.html.*$/, "") + "collabora.html";
   return `Ciao ${x.nome}! 🍣 Ecco la tua collaborazione con Yugo Sestri Levante.\n\n` +
     `🔑 Il tuo codice: ${x.codice}\nChi viene da noi lo dice alla cassa: su ogni conto guadagni il ${String(x.perc).replace(".", ",")}%.\n` +
+    (x.sconto > 0 ? `🎁 Chi ordina dal sito con il tuo codice ha ${euro(x.sconto)} di sconto.\n` : "") +
     `📅 Valida dal ${dataIt(x.dal)} al ${dataIt(x.al)}.\n\n` +
     `📊 Guarda quanto hai guadagnato qui: ${url}\nLa tua password: ${x.password}\n(Non darla a nessuno.)`;
 }
@@ -413,6 +414,11 @@ function viewCollab() {
       <h3>➕ Nuova collaborazione</h3>
       <div class="field"><label>Nome della persona</label><input id="cn-nome" placeholder="es. Giulia Rossi"></div>
       <div class="field"><label>Percentuale sul conto (%)</label><input id="cn-perc" inputmode="decimal" value="5,5"></div>
+      <div class="orari">
+        <div class="field"><label>Sconto al cliente sugli ordini dal sito (€)</label><input id="cn-sconto" inputmode="decimal" value="2"></div>
+        <div class="field"><label>Clienti che contano su 10</label><input id="cn-conta" inputmode="numeric" value="10"></div>
+      </div>
+      <p class="meta" style="margin-top:-4px">Esempio: 6 = su 10 clienti con il suo codice, a lei ne risultano solo 6. Lei vede solo quelli contati.</p>
       <div class="field"><label>Inizia il</label><input id="cn-dal" type="date" value="${dal}"></div>
       <div class="field"><label>Quanto dura</label>
         <div class="row" style="margin-top:0">${durate.map(([k, t]) => `<button class="b${k === dur ? " gold" : ""}" data-dur="${k}">${t}</button>`).join("")}</div>
@@ -426,20 +432,23 @@ function viewCollab() {
     <h3 style="margin:18px 0 8px">🤝 Le collaborazioni (${L.length})${tot ? ` · <span class="meta">da dare adesso: <strong>${euro(tot)}</strong></span>` : ""}</h3>
     ${L.length ? L.map((c) => `<div class="card${c.attiva ? "" : " past"}">
       <h3>${esc(c.nome)} <span class="tag ${c.attiva ? "ok" : c.dal > oggi ? "att" : "off"}">${c.attiva ? "Attiva" : c.dal > oggi ? "Non ancora iniziata" : "Finita"}</span></h3>
-      <p class="meta">Codice <strong style="color:var(--fg)">${esc(c.codice)}</strong> · ${String(c.perc).replace(".", ",")}% · dal ${dataIt(c.dal)} al ${dataIt(c.al)}${c.note ? ` · ${esc(c.note)}` : ""}</p>
+      <p class="meta">Codice <strong style="color:var(--fg)">${esc(c.codice)}</strong> · ${String(c.perc).replace(".", ",")}% · dal ${dataIt(c.dal)} al ${dataIt(c.al)}${c.sconto ? ` · sconto cliente ${euro(c.sconto)}` : ""}${c.conta < 10 ? ` · contano ${c.conta} su 10${c.nonContati ? ` (${c.nonContati} non contati)` : ""}` : ""}${c.note ? ` · ${esc(c.note)}` : ""}</p>
       <div class="stat4" style="margin:10px 0 0">
         <div><b>${c.visite}</b><span>Visite</span></div><div><b>${c.persone}</b><span>Persone</span></div>
         <div><b>${euro(c.importo)}</b><span>Hanno speso</span></div><div><b style="color:var(--ok)">${euro(c.guadagno)}</b><span>Guadagno suo</span></div>
       </div>
       ${c.usi.length ? `<details style="margin-top:8px"><summary class="meta" style="cursor:pointer">Vedi le visite</summary>
-        ${c.usi.map((u) => `<div class="vg" style="cursor:default;grid-template-columns:90px 1fr auto"><span>${dataIt(u.giorno)}</span><span>${u.persone} pers. · ${euro(u.importo)} → <strong>${euro(u.guad)}</strong>${u.nota ? ` · ${esc(u.nota)}` : ""}</span><button class="b" data-cu-del="${u.id}" title="Togli">✕</button></div>`).join("")}</details>` : ""}
+        ${c.usi.map((u) => `<div class="vg" style="cursor:default;grid-template-columns:90px 1fr auto"><span>${dataIt(u.giorno)}</span><span>${u.persone} pers. · ${euro(u.importo)} → ${u.contato === 0 ? `<em class="meta">non contato</em>` : `<strong>${euro(u.guad)}</strong>`}${u.nota ? ` · ${esc(u.nota)}` : ""}</span><button class="b" data-cu-del="${u.id}" title="Togli">✕</button></div>`).join("")}</details>` : ""}
       ${viewCollab.mod === c.id ? `<div class="orari" style="margin-top:10px">
         <div class="field"><label>Inizia il</label><input type="date" id="cm-dal-${c.id}" value="${c.dal}"></div>
         <div class="field"><label>Finisce il</label><input type="date" id="cm-al-${c.id}" value="${c.al}"></div>
-      </div><div class="row" style="margin-top:0"><button class="b gold" data-cm-ok="${c.id}">Salva date</button><button class="b" data-cm-no>Annulla</button></div>` : ""}
+        <div class="field"><label>Sconto al cliente (€)</label><input id="cm-sc-${c.id}" inputmode="decimal" value="${String(c.sconto || 0).replace(".", ",")}"></div>
+        <div class="field"><label>Clienti che contano su 10</label><input id="cm-co-${c.id}" inputmode="numeric" value="${c.conta}"></div>
+        <div class="field"><label>Percentuale (%)</label><input id="cm-pe-${c.id}" inputmode="decimal" value="${String(c.perc).replace(".", ",")}"></div>
+      </div><div class="row" style="margin-top:0"><button class="b gold" data-cm-ok="${c.id}">Salva</button><button class="b" data-cm-no>Annulla</button></div>` : ""}
       <div class="row">
         <button class="b" data-cl-pw="${c.id}">🔑 Nuova password</button>
-        <button class="b" data-cl-proroga="${c.id}">📅 Cambia date</button>
+        <button class="b" data-cl-proroga="${c.id}">✏️ Modifica</button>
         ${c.attiva ? `<button class="b" data-cl-fine="${c.id}">⏹ Termina oggi</button>` : ""}
         <button class="b err" data-cl-del="${c.id}">Elimina</button>
       </div>
@@ -459,10 +468,10 @@ function bindCollab() {
   $("#cn-ok").onclick = async () => {
     const e = $("#cn-err"); e.textContent = "";
     const dal = $("#cn-dal").value || iso(new Date()), fine = $("#cn-al").value;
-    const body = { token: sessione.token, azione: "collab-nuova", nome: $("#cn-nome").value.trim(), perc: $("#cn-perc").value, dal, al: fine, note: $("#cn-note").value.trim() };
+    const body = { token: sessione.token, azione: "collab-nuova", nome: $("#cn-nome").value.trim(), perc: $("#cn-perc").value, dal, al: fine, note: $("#cn-note").value.trim(), sconto: $("#cn-sconto").value, conta: $("#cn-conta").value };
     if (!body.nome) { e.textContent = "Scrivi il nome."; return; }
     $("#cn-ok").disabled = true;
-    try { const r = await api("/gestore/azione", body); viewCollab.nuova = { ...r, perc: String(body.perc).replace(",", "."), dal: body.dal, al: fine }; viewCollab.dal = viewCollab.al = null; await carica(); window.scrollTo(0, 0); }
+    try { const r = await api("/gestore/azione", body); viewCollab.nuova = { ...r, perc: String(body.perc).replace(",", "."), dal: body.dal, al: fine, sconto: Number(String(body.sconto).replace(",", ".")) || 0 }; viewCollab.dal = viewCollab.al = null; await carica(); window.scrollTo(0, 0); }
     catch (x) { e.textContent = x.message; $("#cn-ok").disabled = false; }
   };
   $("#cu-ok").onclick = async () => {
@@ -470,7 +479,7 @@ function bindCollab() {
     $("#cu-ok").disabled = true;
     try {
       const r = await api("/gestore/azione", { token: sessione.token, azione: "collab-uso", codice: $("#cu-cod").value, importo: $("#cu-imp").value, persone: $("#cu-pers").value, giorno: $("#cu-g").value });
-      toast(`Registrato: ${r.nome} guadagna ${euro(r.guad)}`); await carica();
+      toast(r.contato === 0 ? `Registrato (non contato per ${r.nome})` : `Registrato: ${r.nome} guadagna ${euro(r.guad)}`); await carica();
     } catch (x) { e.textContent = x.message; $("#cu-ok").disabled = false; }
   };
   document.querySelectorAll("[data-cu-del]").forEach((b) => b.onclick = () => { if (confirm("Togliere questa visita?")) azione("collab-uso-elimina", { id: b.dataset.cuDel }); });
@@ -481,11 +490,11 @@ function bindCollab() {
   document.querySelector("[data-cm-ok]")?.addEventListener("click", (ev) => {
     const id = ev.target.dataset.cmOk, dal = $("#cm-dal-" + id).value, al = $("#cm-al-" + id).value;
     if (!dal || !al || al < dal) return toast("La fine deve essere dopo l'inizio");
-    viewCollab.mod = null; azione("collab-modifica", { id, dal, al });
+    viewCollab.mod = null; azione("collab-modifica", { id, dal, al, sconto: $("#cm-sc-" + id).value, conta: $("#cm-co-" + id).value, perc: $("#cm-pe-" + id).value });
   });
   document.querySelectorAll("[data-cl-pw]").forEach((b) => b.onclick = async () => {
     if (!confirm("Creare una nuova password? Quella vecchia smette di funzionare.")) return;
-    try { const r = await api("/gestore/azione", { token: sessione.token, azione: "collab-password", id: b.dataset.clPw }); const c = (dati.collab || []).find((x) => String(x.id) === b.dataset.clPw); viewCollab.nuova = { ...r, perc: c.perc, dal: c.dal, al: c.al }; render(); window.scrollTo(0, 0); }
+    try { const r = await api("/gestore/azione", { token: sessione.token, azione: "collab-password", id: b.dataset.clPw }); const c = (dati.collab || []).find((x) => String(x.id) === b.dataset.clPw); viewCollab.nuova = { ...r, perc: c.perc, dal: c.dal, al: c.al, sconto: c.sconto }; render(); window.scrollTo(0, 0); }
     catch (x) { toast(x.message); }
   });
 }
