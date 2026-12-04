@@ -376,7 +376,7 @@ function bindOrdini() {
 /* ===== 🤝 Collaborazioni: chi porta clienti con il suo codice guadagna una % sul conto ===== */
 const euro = (n) => "€ " + (Number(n) || 0).toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const dataIt = (k) => (k || "").split("-").reverse().join("/");
-const dopoMesi = (m) => { const d = new Date(); d.setMonth(d.getMonth() + m); d.setDate(d.getDate() - 1); return iso(d); };
+const dopoMesi = (m, da) => { const d = da ? new Date(da + "T12:00") : new Date(); d.setMonth(d.getMonth() + m); d.setDate(d.getDate() - 1); return iso(d); };
 function messaggioCollab(x) {
   const url = location.origin + location.pathname.replace(/gestore\.html.*$/, "") + "collabora.html";
   return `Ciao ${x.nome}! 🍣 Ecco la tua collaborazione con Yugo Sestri Levante.\n\n` +
@@ -387,6 +387,7 @@ function messaggioCollab(x) {
 function viewCollab() {
   const L = dati.collab || [], n = viewCollab.nuova, oggi = iso(new Date());
   const durate = [["1", "1 mese"], ["3", "3 mesi"], ["6", "6 mesi"], ["12", "1 anno"], ["x", "Fino al…"]], dur = viewCollab.dur || "3";
+  const dal = viewCollab.dal || oggi, fine = dur === "x" ? (viewCollab.al && viewCollab.al >= dal ? viewCollab.al : dopoMesi(3, dal)) : dopoMesi(+dur, dal);
   const tot = L.reduce((a, c) => a + (c.attiva ? c.guadagno : 0), 0);
   return `
     ${n ? `<div class="card" style="border-color:var(--ok)">
@@ -412,10 +413,11 @@ function viewCollab() {
       <h3>➕ Nuova collaborazione</h3>
       <div class="field"><label>Nome della persona</label><input id="cn-nome" placeholder="es. Giulia Rossi"></div>
       <div class="field"><label>Percentuale sul conto (%)</label><input id="cn-perc" inputmode="decimal" value="5,5"></div>
-      <div class="field"><label>Quanto dura (da oggi)</label>
+      <div class="field"><label>Inizia il</label><input id="cn-dal" type="date" value="${dal}"></div>
+      <div class="field"><label>Quanto dura</label>
         <div class="row" style="margin-top:0">${durate.map(([k, t]) => `<button class="b${k === dur ? " gold" : ""}" data-dur="${k}">${t}</button>`).join("")}</div>
-        <input id="cn-al" type="date" min="${oggi}" value="${dur === "x" ? (viewCollab.al || dopoMesi(3)) : dopoMesi(+dur)}" ${dur === "x" ? "" : "hidden"}>
-        <p class="meta">Fino al <strong id="cn-fino">${dataIt(dur === "x" ? (viewCollab.al || dopoMesi(3)) : dopoMesi(+dur))}</strong></p>
+        <input id="cn-al" type="date" min="${dal}" value="${fine}" ${dur === "x" ? "" : "hidden"}>
+        <p class="meta">Dal <strong>${dataIt(dal)}</strong> al <strong id="cn-fino">${dataIt(fine)}</strong></p>
       </div>
       <div class="field"><label>Note (facoltativo, le vedi solo tu)</label><input id="cn-note" placeholder="es. influencer TikTok"></div>
       <button class="b gold" id="cn-ok">Crea codice e password</button>
@@ -431,9 +433,13 @@ function viewCollab() {
       </div>
       ${c.usi.length ? `<details style="margin-top:8px"><summary class="meta" style="cursor:pointer">Vedi le visite</summary>
         ${c.usi.map((u) => `<div class="vg" style="cursor:default;grid-template-columns:90px 1fr auto"><span>${dataIt(u.giorno)}</span><span>${u.persone} pers. · ${euro(u.importo)} → <strong>${euro(u.guad)}</strong>${u.nota ? ` · ${esc(u.nota)}` : ""}</span><button class="b" data-cu-del="${u.id}" title="Togli">✕</button></div>`).join("")}</details>` : ""}
+      ${viewCollab.mod === c.id ? `<div class="orari" style="margin-top:10px">
+        <div class="field"><label>Inizia il</label><input type="date" id="cm-dal-${c.id}" value="${c.dal}"></div>
+        <div class="field"><label>Finisce il</label><input type="date" id="cm-al-${c.id}" value="${c.al}"></div>
+      </div><div class="row" style="margin-top:0"><button class="b gold" data-cm-ok="${c.id}">Salva date</button><button class="b" data-cm-no>Annulla</button></div>` : ""}
       <div class="row">
         <button class="b" data-cl-pw="${c.id}">🔑 Nuova password</button>
-        <button class="b" data-cl-proroga="${c.id}">📅 Cambia scadenza</button>
+        <button class="b" data-cl-proroga="${c.id}">📅 Cambia date</button>
         ${c.attiva ? `<button class="b" data-cl-fine="${c.id}">⏹ Termina oggi</button>` : ""}
         <button class="b err" data-cl-del="${c.id}">Elimina</button>
       </div>
@@ -448,14 +454,15 @@ function bindCollab() {
     $("#cl-chiudi").onclick = () => { viewCollab.nuova = null; render(); };
   }
   document.querySelectorAll("[data-dur]").forEach((b) => b.onclick = () => { viewCollab.dur = b.dataset.dur; render(); });
+  $("#cn-dal").onchange = (ev) => { viewCollab.dal = ev.target.value; render(); };
   const al = $("#cn-al"); al.onchange = () => { viewCollab.al = al.value; $("#cn-fino").textContent = dataIt(al.value); };
   $("#cn-ok").onclick = async () => {
     const e = $("#cn-err"); e.textContent = "";
-    const dur = viewCollab.dur || "3", fine = dur === "x" ? al.value : dopoMesi(+dur);
-    const body = { token: sessione.token, azione: "collab-nuova", nome: $("#cn-nome").value.trim(), perc: $("#cn-perc").value, dal: iso(new Date()), al: fine, note: $("#cn-note").value.trim() };
+    const dal = $("#cn-dal").value || iso(new Date()), fine = $("#cn-al").value;
+    const body = { token: sessione.token, azione: "collab-nuova", nome: $("#cn-nome").value.trim(), perc: $("#cn-perc").value, dal, al: fine, note: $("#cn-note").value.trim() };
     if (!body.nome) { e.textContent = "Scrivi il nome."; return; }
     $("#cn-ok").disabled = true;
-    try { const r = await api("/gestore/azione", body); viewCollab.nuova = { ...r, perc: String(body.perc).replace(",", "."), dal: body.dal, al: fine }; await carica(); window.scrollTo(0, 0); }
+    try { const r = await api("/gestore/azione", body); viewCollab.nuova = { ...r, perc: String(body.perc).replace(",", "."), dal: body.dal, al: fine }; viewCollab.dal = viewCollab.al = null; await carica(); window.scrollTo(0, 0); }
     catch (x) { e.textContent = x.message; $("#cn-ok").disabled = false; }
   };
   $("#cu-ok").onclick = async () => {
@@ -469,11 +476,12 @@ function bindCollab() {
   document.querySelectorAll("[data-cu-del]").forEach((b) => b.onclick = () => { if (confirm("Togliere questa visita?")) azione("collab-uso-elimina", { id: b.dataset.cuDel }); });
   document.querySelectorAll("[data-cl-fine]").forEach((b) => b.onclick = () => { if (confirm("Terminare la collaborazione oggi?")) azione("collab-modifica", { id: b.dataset.clFine, al: iso(new Date()) }); });
   document.querySelectorAll("[data-cl-del]").forEach((b) => b.onclick = () => { if (confirm("Eliminare la collaborazione e tutte le sue visite? Non si può annullare.")) azione("collab-elimina", { id: b.dataset.clDel }); });
-  document.querySelectorAll("[data-cl-proroga]").forEach((b) => b.onclick = () => {
-    const c = (dati.collab || []).find((x) => String(x.id) === b.dataset.clProroga);
-    const v = prompt("Nuova data di fine (giorno/mese/anno):", dataIt(c.al)); if (!v) return;
-    const m = v.trim().match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/); if (!m) return toast("Scrivi la data come 31/03/2027");
-    azione("collab-modifica", { id: c.id, al: `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` });
+  document.querySelectorAll("[data-cl-proroga]").forEach((b) => b.onclick = () => { viewCollab.mod = +b.dataset.clProroga; render(); });
+  document.querySelector("[data-cm-no]")?.addEventListener("click", () => { viewCollab.mod = null; render(); });
+  document.querySelector("[data-cm-ok]")?.addEventListener("click", (ev) => {
+    const id = ev.target.dataset.cmOk, dal = $("#cm-dal-" + id).value, al = $("#cm-al-" + id).value;
+    if (!dal || !al || al < dal) return toast("La fine deve essere dopo l'inizio");
+    viewCollab.mod = null; azione("collab-modifica", { id, dal, al });
   });
   document.querySelectorAll("[data-cl-pw]").forEach((b) => b.onclick = async () => {
     if (!confirm("Creare una nuova password? Quella vecchia smette di funzionare.")) return;
