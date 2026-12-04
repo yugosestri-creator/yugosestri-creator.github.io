@@ -766,6 +766,9 @@ body.tour-open .tabbar { z-index: 80; pointer-events: none; }
 /* Sconti di novembre */
 .ord-sum .ord-sconto { color: #3FB27F !important; font-weight: 700; }
 .ord-risparmio { color: #3FB27F; font-weight: 700; }
+.cod-row { display: flex; gap: 8px; align-items: stretch; }
+.cod-row .input { flex: 1; min-width: 0; text-transform: uppercase; letter-spacing: .06em; }
+.cod-row .input::placeholder { text-transform: none; letter-spacing: 0; }
 .coupon.c-benvenuto { border-color: #3FB27F; background: linear-gradient(135deg, rgba(63,178,127,.14), var(--surface-2)); }
 .coupon.c-benvenuto .c-tipo { color: #5ED39C; }
 .sconti-box p { margin: 10px 0 0; }
