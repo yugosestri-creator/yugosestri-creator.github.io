@@ -72,6 +72,10 @@ const MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "lug
 const ZH_GIORNI = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
 
 const SCHEMA = [
+  // Collaborazioni: chi porta clienti con il suo codice guadagna una percentuale sul conto (password solo cifrata)
+  `CREATE TABLE IF NOT EXISTS collab (id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, codice TEXT NOT NULL UNIQUE, pass TEXT NOT NULL, perc REAL NOT NULL, dal TEXT NOT NULL, al TEXT NOT NULL, creato TEXT NOT NULL, note TEXT)`,
+  `CREATE TABLE IF NOT EXISTS collab_uso (id INTEGER PRIMARY KEY AUTOINCREMENT, collab_id INTEGER NOT NULL, giorno TEXT NOT NULL, importo REAL NOT NULL, persone INTEGER NOT NULL DEFAULT 1, guad REAL NOT NULL, nota TEXT, creato TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS collab_tent (ip TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0, blocco INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS promoter (
      id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT UNIQUE NOT NULL, email TEXT,
      nome TEXT NOT NULL, telefono TEXT NOT NULL, codice TEXT UNIQUE NOT NULL,
@@ -1174,8 +1178,49 @@ async function gestDati(env, body) {
   const rec = await env.DB.prepare("SELECT id, creato, risposte, testo, lingua FROM recensioni ORDER BY id DESC LIMIT 200").all().catch(() => ({ results: [] }));
   const seg = await env.DB.prepare("SELECT codice, stato, creato, usato, uid, premio FROM coupon WHERE tipo = 'segui' ORDER BY creato DESC LIMIT 200").all().catch(() => ({ results: [] }));
   await aggiornaStorico(env).catch(() => {});
+  const cl = await env.DB.prepare("SELECT * FROM collab ORDER BY al DESC, id DESC").all().catch(() => ({ results: [] }));
+  const collab = []; for (const c of cl.results || []) collab.push(await collabRiepilogo(env, c));
   const storico = await env.DB.prepare("SELECT giorno, visite, ritorni, ordini, incasso, consegne, ritiri, annullati, prenot, persone, pers_pranzo, pers_cena FROM storico ORDER BY giorno").all().catch(() => ({ results: [] }));
-  return { ok: true, prenot: prenot.results || [], ordini: ordini.results || [], follower: follower.results || [], eventi: eventi.results || [], visite: await statVisite(env).catch(() => null), storico: storico.results || [], recensioni: rec.results || [], seguaci: (seg.results || []).map((x) => ({ codice: x.codice, stato: x.stato, creato: x.creato, usato: x.usato, profili: profiliSegui(x.uid) })) };
+  return { ok: true, prenot: prenot.results || [], ordini: ordini.results || [], follower: follower.results || [], eventi: eventi.results || [], visite: await statVisite(env).catch(() => null), storico: storico.results || [], collab, recensioni: rec.results || [], seguaci: (seg.results || []).map((x) => ({ codice: x.codice, stato: x.stato, creato: x.creato, usato: x.usato, profili: profiliSegui(x.uid) })) };
+}
+
+/* ===== Collaborazioni ===== */
+const collabHash = (env, pw) => sha("collab|" + String(pw).trim().toLowerCase() + "|" + env.TELEGRAM_TOKEN);
+const collabPassword = () => { const A = "abcdefghjkmnpqrstuvwxyz23456789", r = crypto.getRandomValues(new Uint8Array(8)); const t = [...r].map((x) => A[x % A.length]).join(""); return t.slice(0, 4) + "-" + t.slice(4); };
+async function collabCodice(env, nome) {
+  const base = (String(nome).normalize("NFD").replace(/[^A-Za-z]/g, "").toUpperCase().slice(0, 6) || "YUGO");
+  for (let i = 0; i < 30; i++) {
+    const c = base + String(crypto.getRandomValues(new Uint16Array(1))[0] % 90 + 10);
+    if (!(await env.DB.prepare("SELECT 1 FROM collab WHERE codice = ?").bind(c).first())) return c;
+  }
+  throw new Errore("Non riesco a creare il codice, riprova.");
+}
+async function collabRiepilogo(env, c) {
+  const u = await env.DB.prepare("SELECT id, giorno, importo, persone, guad, nota FROM collab_uso WHERE collab_id = ? ORDER BY giorno DESC, id DESC").bind(c.id).all();
+  const usi = u.results || [];
+  const oggi = giornoOraRoma().giorno;
+  return { id: c.id, nome: c.nome, codice: c.codice, perc: c.perc, dal: c.dal, al: c.al, attiva: oggi >= c.dal && oggi <= c.al, note: c.note || "",
+    visite: usi.length, persone: usi.reduce((a, x) => a + (x.persone || 0), 0), importo: Math.round(usi.reduce((a, x) => a + x.importo, 0) * 100) / 100,
+    guadagno: Math.round(usi.reduce((a, x) => a + x.guad, 0) * 100) / 100, usi };
+}
+/* la pagina del collaboratore: entra solo con la sua password e vede i suoi numeri (niente dati dei clienti) */
+async function collabDati(env, body, ip) {
+  await init(env);
+  const ora = Date.now();
+  const bl = await env.DB.prepare("SELECT * FROM collab_tent WHERE ip = ?").bind(ip).first();
+  if (bl && bl.blocco > ora) throw new Errore("Troppi tentativi. Riprova tra 15 minuti.", 429);
+  const pw = String(body.password || "").trim();
+  const c = pw.length >= 6 ? await env.DB.prepare("SELECT * FROM collab WHERE pass = ?").bind(await collabHash(env, pw)).first() : null;
+  if (!c) {
+    const n = ((bl && bl.n) || 0) + 1;
+    await env.DB.prepare("INSERT INTO collab_tent (ip, n, blocco) VALUES (?1, ?2, ?3) ON CONFLICT(ip) DO UPDATE SET n = ?2, blocco = ?3").bind(ip, n >= 8 ? 0 : n, n >= 8 ? ora + 15 * 60e3 : 0).run();
+    throw new Errore("Password sbagliata.", 401);
+  }
+  await env.DB.prepare("DELETE FROM collab_tent WHERE ip = ?").bind(ip).run();
+  const r = await collabRiepilogo(env, c);
+  r.usi = r.usi.map(({ giorno, importo, persone, guad }) => ({ giorno, importo, persone, guad }));
+  delete r.id; delete r.note;
+  return { ok: true, collab: r };
 }
 
 async function gestAzione(env, body) {
@@ -1183,6 +1228,55 @@ async function gestAzione(env, body) {
   await init(env);
   const az = String(body.azione || "");
   const id = parseInt(body.id, 10);
+  if (az === "collab-nuova") {
+    const nome = pulisci(body.nome, 60); if (!nome) throw new Errore("Scrivi il nome della persona.");
+    const perc = Math.round(Number(String(body.perc).replace(",", ".")) * 100) / 100;
+    if (!(perc > 0 && perc <= 50)) throw new Errore("Percentuale non valida.");
+    const dal = /^\d{4}-\d{2}-\d{2}$/.test(body.dal) ? body.dal : giornoOraRoma().giorno;
+    const al = /^\d{4}-\d{2}-\d{2}$/.test(body.al) ? body.al : null;
+    if (!al || al < dal) throw new Errore("Scegli fino a quando dura la collaborazione.");
+    const codice = await collabCodice(env, nome), password = collabPassword();
+    await env.DB.prepare("INSERT INTO collab (nome, codice, pass, perc, dal, al, creato, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(nome, codice, await collabHash(env, password), perc, dal, al, adessoISO(), pulisci(body.note, 200)).run();
+    return { ok: true, codice, password, nome };   // la password si vede solo adesso: nel database resta solo cifrata
+  }
+  if (az === "collab-password") {
+    const c = await env.DB.prepare("SELECT * FROM collab WHERE id = ?").bind(id).first(); if (!c) throw new Errore("Collaborazione non trovata.", 404);
+    const password = collabPassword();
+    await env.DB.prepare("UPDATE collab SET pass = ? WHERE id = ?").bind(await collabHash(env, password), id).run();
+    return { ok: true, codice: c.codice, password, nome: c.nome };
+  }
+  if (az === "collab-modifica") {
+    const c = await env.DB.prepare("SELECT * FROM collab WHERE id = ?").bind(id).first(); if (!c) throw new Errore("Collaborazione non trovata.", 404);
+    const al = /^\d{4}-\d{2}-\d{2}$/.test(body.al) ? body.al : c.al;
+    const perc = body.perc != null && body.perc !== "" ? Math.round(Number(String(body.perc).replace(",", ".")) * 100) / 100 : c.perc;
+    if (!(perc > 0 && perc <= 50)) throw new Errore("Percentuale non valida.");
+    await env.DB.prepare("UPDATE collab SET al = ?, perc = ? WHERE id = ?").bind(al, perc, id).run();
+    return { ok: true };
+  }
+  if (az === "collab-elimina") {
+    await env.DB.prepare("DELETE FROM collab_uso WHERE collab_id = ?").bind(id).run();
+    await env.DB.prepare("DELETE FROM collab WHERE id = ?").bind(id).run();
+    return { ok: true };
+  }
+  if (az === "collab-uso") {   // un cliente è arrivato con il codice: conto pagato e persone
+    const codice = String(body.codice || "").trim().toUpperCase().replace(/\s+/g, "");
+    const c = await env.DB.prepare("SELECT * FROM collab WHERE codice = ?").bind(codice).first();
+    if (!c) throw new Errore(`Il codice ${codice || "?"} non esiste.`, 404);
+    const giorno = /^\d{4}-\d{2}-\d{2}$/.test(body.giorno) ? body.giorno : giornoOraRoma().giorno;
+    if (giorno < c.dal || giorno > c.al) throw new Errore(`La collaborazione con ${c.nome} vale dal ${c.dal.split("-").reverse().join("/")} al ${c.al.split("-").reverse().join("/")}.`);
+    const importo = Math.round(Number(String(body.importo).replace(",", ".")) * 100) / 100;
+    if (!(importo > 0 && importo < 5000)) throw new Errore("Scrivi quanto ha speso (il conto).");
+    const persone = Math.max(1, Math.min(50, parseInt(body.persone, 10) || 1));
+    const guad = Math.round(importo * c.perc) / 100;
+    await env.DB.prepare("INSERT INTO collab_uso (collab_id, giorno, importo, persone, guad, nota, creato) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(c.id, giorno, importo, persone, guad, pulisci(body.nota, 120), adessoISO()).run();
+    return { ok: true, nome: c.nome, guad, perc: c.perc };
+  }
+  if (az === "collab-uso-elimina") {
+    await env.DB.prepare("DELETE FROM collab_uso WHERE id = ?").bind(id).run();
+    return { ok: true };
+  }
   if (az === "prenot-annulla") {
     const r = await env.DB.prepare("SELECT * FROM prenot WHERE id = ?").bind(id).first();
     if (!r) throw new Errore("Prenotazione non trovata.", 404);
@@ -1543,6 +1637,7 @@ export default {
       if (url.pathname === "/otp/invia") return json(await otpInvia(env, body));
       if (url.pathname === "/otp/verifica") return json(await otpVerifica(env, body));
       if (url.pathname === "/gestore/login") return json(await gestLogin(env, body, ip));
+      if (url.pathname === "/collab/dati") return json(await collabDati(env, body, ip));
       if (url.pathname === "/gestore/dati") return json(await gestDati(env, body));
       if (url.pathname === "/gestore/azione") return json(await gestAzione(env, body));
       if (url.pathname === "/gestore/natan/stato") return json(await natanStato(env, body));
