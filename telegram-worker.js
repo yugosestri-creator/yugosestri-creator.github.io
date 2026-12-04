@@ -154,7 +154,10 @@ const NUOVE_COLONNE = ["ALTER TABLE storico ADD COLUMN pers_pranzo INTEGER DEFAU
   "ALTER TABLE coupon ADD COLUMN uid TEXT", "ALTER TABLE ordini ADD COLUMN sconto TEXT",
   "ALTER TABLE ordini ADD COLUMN righe TEXT", "ALTER TABLE ordini ADD COLUMN modo TEXT", "ALTER TABLE ordini ADD COLUMN indirizzo TEXT",
   "ALTER TABLE ordini ADD COLUMN zona TEXT", "ALTER TABLE ordini ADD COLUMN note TEXT", "ALTER TABLE prenot ADD COLUMN note TEXT",
-  "ALTER TABLE ordini ADD COLUMN consegna REAL"];
+  "ALTER TABLE ordini ADD COLUMN consegna REAL",
+  "ALTER TABLE collab ADD COLUMN sconto REAL NOT NULL DEFAULT 0", "ALTER TABLE collab ADD COLUMN conta INTEGER NOT NULL DEFAULT 10",
+  "ALTER TABLE collab_uso ADD COLUMN ordine INTEGER", "ALTER TABLE collab_uso ADD COLUMN contato INTEGER NOT NULL DEFAULT 1",
+  "ALTER TABLE ordini ADD COLUMN creatore TEXT"];
 let schemaPronto = false;
 async function init(env) {
   if (schemaPronto) return;
@@ -398,6 +401,7 @@ async function ridaiSconto(env, id) {
   else await env.DB.prepare(`UPDATE fedelta SET buono = 'no' WHERE uid = ? AND buono = 'valido' AND ordini < ?`).bind(o.uid, FEDELTA.ordini).run();
   await env.DB.prepare(`DELETE FROM primo_ordine WHERE uid = ? AND ordine = ?`).bind(o.uid, id).run();
   if (/benvenuto/.test(o.sconto || "")) await env.DB.prepare(`UPDATE coupon SET stato = 'valido', usato = NULL WHERE uid = ? AND tipo = 'benvenuto'`).bind(o.uid).run();
+  await env.DB.prepare(`DELETE FROM collab_uso WHERE ordine = ?`).bind(id).run().catch(() => {});   // codice creatore: l'ordine annullato non conta
 }
 async function giaOrdinato(env, uid) {
   if (await env.DB.prepare(`SELECT 1 FROM primo_ordine WHERE uid = ?`).bind(uid).first()) return true;
@@ -594,10 +598,13 @@ async function ordine(env, body, ip) {
   if (usaBuono && usaBuono.meta && usaBuono.meta.changes === 1) sconto = { tipo: "fedelta", perc: FEDELTA.perc, it: "Buono fedeltà", zh: "会员优惠券" };
   else if (promoScontiAttiva() && !(await giaOrdinato(env, u.uid))) sconto = { tipo: "primo", perc: PROMO_SCONTI.online, it: "Sconto primo ordine", zh: "首单优惠" };
   const meno = sconto ? Math.round(sub * sconto.perc) / 100 : 0;
-  const tot = Math.round((sub - meno + costo) * 100) / 100;
-  const ins = await env.DB.prepare("INSERT INTO ordini (uid, email, totale, creato, nome, telefono, ora, lang, data, sconto, righe, modo, indirizzo, zona, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+  // codice creatore (collaborazioni): sconto fisso in euro per il cliente
+  const cr = body.codice ? await collabValido(env, body.codice, data) : null;
+  const menoCr = cr ? Math.min(cr.sconto || 0, Math.round((sub - meno) * 100) / 100) : 0;
+  const tot = Math.round((sub - meno - menoCr + costo) * 100) / 100;
+  const ins = await env.DB.prepare("INSERT INTO ordini (uid, email, totale, creato, nome, telefono, ora, lang, data, sconto, righe, modo, indirizzo, zona, note, creatore) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(u.uid, u.email, tot, adessoISO(), o.nome, o.telefono, o.ora, pulisci(body.lang, 5) || "it", data, sconto ? `${sconto.perc}% ${sconto.tipo}` : null,
-      JSON.stringify(righe), consegna ? "consegna" : "ritiro", consegna ? o.indirizzo : "", consegna ? o.zona : "", o.note).run();
+      JSON.stringify(righe), consegna ? "consegna" : "ritiro", consegna ? o.indirizzo : "", consegna ? o.zona : "", o.note, cr ? cr.codice : null).run();
   const numero = ins.meta && ins.meta.last_row_id;
   await env.DB.prepare(`INSERT OR IGNORE INTO primo_ordine (uid, ordine, creato) VALUES (?, ?, ?)`).bind(u.uid, numero, adessoISO()).run();
 
@@ -615,6 +622,7 @@ async function ordine(env, body, ip) {
     `🕗 ${quando}`, "", ...lista, "",
     consegna || sconto ? `Piatti ${eur(sub)}${sconto ? ` − ${sconto.it.toLowerCase()} ${sconto.perc}% (${eur(meno)})` : ""}${consegna ? " + consegna (la chiede il rider)" : ""}` : null,
     sconto ? `🎉 ${sconto.it.toUpperCase()} ${sconto.perc}% GIÀ CALCOLATO` : null,
+    cr ? `🤝 CODICE CREATORE ${cr.codice}${menoCr ? ` − ${eur(menoCr)} GIÀ CALCOLATO` : ""}` : null,
     consegna ? `💶 TOTALE ${eur(tot)} + consegna – paga alla consegna` : `💶 TOTALE ${eur(tot)} – paga alla cassa`,
     consegna ? `🛵 Consegna da chiedere al cliente quando arrivi: € 1 fino a 2,5 km · € 2,50 fino a 4 km · € 3,50 fino a 8 km · € 5 fino a 12,5 km${o.km != null ? ` (il sito ha calcolato circa ${String(o.km).replace(".", ",")} km)` : ""}` : null,
     o.note ? `📝 ${o.note}` : null, u.email ? `✉️ ${u.email}` : "👤 Ordine senza account", `⏱ Inviato il ${t.it}`
@@ -627,6 +635,7 @@ async function ordine(env, body, ip) {
     `🕗 时间：${quandoZh}`, "", ...lista, "",
     consegna || sconto ? `菜品 ${eur(sub)}${sconto ? ` − ${sconto.zh} ${sconto.perc}%（${eur(meno)}）` : ""}${consegna ? " + 配送费（待确认）" : ""}` : null,
     sconto ? `🎉 ${sconto.zh} ${sconto.perc}%（已计算在内）` : null,
+    cr ? `🤝 合作者代码 ${cr.codice}${menoCr ? ` − ${eur(menoCr)}（已计算在内）` : ""}` : null,
     `💶 合计 ${eur(tot)}${consegna ? " + 配送费" : ""}（${consegna ? "送达时付款" : "取餐时付款"}）`,
     consegna ? `🛵 送达时向顾客收取配送费：2.5公里内 €1 · 4公里内 €2.5 · 8公里内 €3.5 · 12.5公里内 €5` : null,
     o.note ? `📝 备注：${o.note}` : null, `⏱ 提交时间：${t.zh}`
@@ -636,12 +645,13 @@ async function ordine(env, body, ip) {
     if (sconto && sconto.tipo === "fedelta") await env.DB.prepare(`UPDATE fedelta SET buono = 'valido' WHERE uid = ?`).bind(u.uid).run();
     throw new Errore("Non siamo riusciti a inviare l'ordine. Chiama il ristorante.", 502);
   }
+  if (cr) await collabRegistra(env, cr, { giorno: data, importo: tot, persone: 1, nota: `Ordine n. ${numero}`, ordine: numero }).catch(() => {});
   // carta fedeltà (solo dall'11 al 22 novembre): conta l'ordine; al 5° ordine si sblocca il buono del 20% (uno solo)
   if (inPromo) await env.DB.prepare(`INSERT INTO fedelta (uid, ordini, buono, aggiornato) VALUES (?, 1, 'no', ?) ON CONFLICT (uid) DO UPDATE SET ordini = ordini + 1, aggiornato = excluded.aggiornato`).bind(u.uid, adessoISO()).run();
   const sblocca = inPromo ? await env.DB.prepare(`UPDATE fedelta SET buono = 'valido' WHERE uid = ? AND buono = 'no' AND ordini >= ?`).bind(u.uid, FEDELTA.ordini).run() : null;
   const nuovoBuono = !!(sblocca && sblocca.meta && sblocca.meta.changes === 1);
   if (nuovoBuono && AVVISO_COUPON) await tg(env, `🎁 ${o.nome} (${o.telefono}) ha fatto ${FEDELTA.ordini} ordini dal sito: il suo prossimo ordine avrà il buono fedeltà del ${FEDELTA.perc}% (già calcolato).\n🎁 ${o.nome} 已在网站下单 ${FEDELTA.ordini} 次：下一单自动享受 ${FEDELTA.perc}% 会员优惠。`, CONFIG.CHAT_ORDINI || CONFIG.CHAT_ID);
-  return { ok: true, numero, totale: tot, sconto: sconto ? { tipo: sconto.tipo, perc: sconto.perc, meno } : null, nuovoBuono: nuovoBuono ? FEDELTA.perc : 0, servono: FEDELTA.ordini };
+  return { ok: true, numero, totale: tot, sconto: sconto ? { tipo: sconto.tipo, perc: sconto.perc, meno } : null, creatore: cr ? { codice: cr.codice, meno: menoCr } : null, nuovoBuono: nuovoBuono ? FEDELTA.perc : 0, servono: FEDELTA.ordini };
 }
 
 /* Stato di un ordine, per la pagina "segui il tuo ordine" (serve numero + telefono) */
@@ -1195,13 +1205,44 @@ async function collabCodice(env, nome) {
   }
   throw new Errore("Non riesco a creare il codice, riprova.");
 }
-async function collabRiepilogo(env, c) {
-  const u = await env.DB.prepare("SELECT id, giorno, importo, persone, guad, nota FROM collab_uso WHERE collab_id = ? ORDER BY giorno DESC, id DESC").bind(c.id).all();
-  const usi = u.results || [];
+async function collabRiepilogo(env, c, soloContati) {
+  const u = await env.DB.prepare("SELECT id, giorno, importo, persone, guad, nota, contato, ordine FROM collab_uso WHERE collab_id = ? ORDER BY giorno DESC, id DESC").bind(c.id).all();
+  const tutti = u.results || [], usi = soloContati ? tutti.filter((x) => x.contato !== 0) : tutti;
   const oggi = giornoOraRoma().giorno;
-  return { id: c.id, nome: c.nome, codice: c.codice, perc: c.perc, dal: c.dal, al: c.al, attiva: oggi >= c.dal && oggi <= c.al, note: c.note || "",
+  return { id: c.id, nome: c.nome, codice: c.codice, perc: c.perc, dal: c.dal, al: c.al, attiva: oggi >= c.dal && oggi <= c.al, note: c.note || "", sconto: c.sconto || 0, conta: c.conta == null ? 10 : c.conta,
+    nonContati: tutti.filter((x) => x.contato === 0).length,
     visite: usi.length, persone: usi.reduce((a, x) => a + (x.persone || 0), 0), importo: Math.round(usi.reduce((a, x) => a + x.importo, 0) * 100) / 100,
     guadagno: Math.round(usi.reduce((a, x) => a + x.guad, 0) * 100) / 100, usi };
+}
+/* codice creatore scritto dal cliente: deve esistere ed essere attivo in quel giorno (il nome non lo diciamo) */
+async function collabValido(env, codice, giorno) {
+  const k = String(codice || "").trim().toUpperCase().replace(/\s+/g, "");
+  const c = k ? await env.DB.prepare("SELECT * FROM collab WHERE codice = ?").bind(k).first() : null;
+  if (!c || giorno < c.dal || giorno > c.al) throw new Errore("Codice creatore non valido.");
+  return c;
+}
+/* registra un cliente portato dal collaboratore. Su ogni 10 clienti ne contano solo «conta» (es. 6): gli altri restano a noi */
+async function collabRegistra(env, c, { giorno, importo, persone, nota, ordine }) {
+  const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM collab_uso WHERE collab_id = ?").bind(c.id).first();
+  const contato = ((n && n.n) || 0) % 10 < (c.conta == null ? 10 : c.conta) ? 1 : 0;
+  const guad = contato ? Math.round(importo * c.perc) / 100 : 0;
+  await env.DB.prepare("INSERT INTO collab_uso (collab_id, giorno, importo, persone, guad, nota, creato, ordine, contato) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(c.id, giorno, importo, persone, guad, nota || null, adessoISO(), ordine || null, contato).run();
+  return { guad, contato };
+}
+async function collabVerifica(env, body, ip) {
+  await init(env);
+  const ora = Date.now();
+  const bl = await env.DB.prepare("SELECT * FROM collab_tent WHERE ip = ?").bind("v:" + ip).first();
+  if (bl && bl.blocco > ora) throw new Errore("Troppi tentativi. Riprova tra 15 minuti.", 429);
+  try {
+    const c = await collabValido(env, body.codice, /^\d{4}-\d{2}-\d{2}$/.test(body.data || "") ? body.data : giornoOraRoma().giorno);
+    return { ok: true, codice: c.codice, sconto: c.sconto || 0 };
+  } catch (e) {
+    const n = ((bl && bl.n) || 0) + 1;
+    await env.DB.prepare("INSERT INTO collab_tent (ip, n, blocco) VALUES (?1, ?2, ?3) ON CONFLICT(ip) DO UPDATE SET n = ?2, blocco = ?3").bind("v:" + ip, n >= 10 ? 0 : n, n >= 10 ? ora + 15 * 60e3 : 0).run();
+    throw e;
+  }
 }
 /* la pagina del collaboratore: entra solo con la sua password e vede i suoi numeri (niente dati dei clienti) */
 async function collabDati(env, body, ip) {
@@ -1217,7 +1258,8 @@ async function collabDati(env, body, ip) {
     throw new Errore("Password sbagliata.", 401);
   }
   await env.DB.prepare("DELETE FROM collab_tent WHERE ip = ?").bind(ip).run();
-  const r = await collabRiepilogo(env, c);
+  const r = await collabRiepilogo(env, c, true);
+  delete r.conta; delete r.nonContati;
   r.usi = r.usi.map(({ giorno, persone, guad }) => ({ giorno, persone, guad }));
   delete r.id; delete r.note; delete r.importo;   // al collaboratore non diciamo quanto hanno speso
   return { ok: true, collab: r };
@@ -1235,9 +1277,11 @@ async function gestAzione(env, body) {
     const dal = /^\d{4}-\d{2}-\d{2}$/.test(body.dal) ? body.dal : giornoOraRoma().giorno;
     const al = /^\d{4}-\d{2}-\d{2}$/.test(body.al) ? body.al : null;
     if (!al || al < dal) throw new Errore("Scegli fino a quando dura la collaborazione.");
+    const sconto = Math.max(0, Math.min(100, Math.round(Number(String(body.sconto || 0).replace(",", ".")) * 100) / 100 || 0));
+    const conta = Math.max(1, Math.min(10, parseInt(body.conta, 10) || 10));
     const codice = await collabCodice(env, nome), password = collabPassword();
-    await env.DB.prepare("INSERT INTO collab (nome, codice, pass, perc, dal, al, creato, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(nome, codice, await collabHash(env, password), perc, dal, al, adessoISO(), pulisci(body.note, 200)).run();
+    await env.DB.prepare("INSERT INTO collab (nome, codice, pass, perc, dal, al, creato, note, sconto, conta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(nome, codice, await collabHash(env, password), perc, dal, al, adessoISO(), pulisci(body.note, 200), sconto, conta).run();
     return { ok: true, codice, password, nome };   // la password si vede solo adesso: nel database resta solo cifrata
   }
   if (az === "collab-password") {
@@ -1253,7 +1297,9 @@ async function gestAzione(env, body) {
     if (al < dal) throw new Errore("La fine deve essere dopo l'inizio.");
     const perc = body.perc != null && body.perc !== "" ? Math.round(Number(String(body.perc).replace(",", ".")) * 100) / 100 : c.perc;
     if (!(perc > 0 && perc <= 50)) throw new Errore("Percentuale non valida.");
-    await env.DB.prepare("UPDATE collab SET dal = ?, al = ?, perc = ? WHERE id = ?").bind(dal, al, perc, id).run();
+    const sconto = body.sconto != null && body.sconto !== "" ? Math.max(0, Math.min(100, Math.round(Number(String(body.sconto).replace(",", ".")) * 100) / 100 || 0)) : (c.sconto || 0);
+    const conta = body.conta != null && body.conta !== "" ? Math.max(1, Math.min(10, parseInt(body.conta, 10) || 10)) : (c.conta == null ? 10 : c.conta);
+    await env.DB.prepare("UPDATE collab SET dal = ?, al = ?, perc = ?, sconto = ?, conta = ? WHERE id = ?").bind(dal, al, perc, sconto, conta, id).run();
     return { ok: true };
   }
   if (az === "collab-elimina") {
@@ -1270,10 +1316,8 @@ async function gestAzione(env, body) {
     const importo = Math.round(Number(String(body.importo).replace(",", ".")) * 100) / 100;
     if (!(importo > 0 && importo < 5000)) throw new Errore("Scrivi quanto ha speso (il conto).");
     const persone = Math.max(1, Math.min(50, parseInt(body.persone, 10) || 1));
-    const guad = Math.round(importo * c.perc) / 100;
-    await env.DB.prepare("INSERT INTO collab_uso (collab_id, giorno, importo, persone, guad, nota, creato) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .bind(c.id, giorno, importo, persone, guad, pulisci(body.nota, 120), adessoISO()).run();
-    return { ok: true, nome: c.nome, guad, perc: c.perc };
+    const { guad, contato } = await collabRegistra(env, c, { giorno, importo, persone, nota: pulisci(body.nota, 120) });
+    return { ok: true, nome: c.nome, guad, perc: c.perc, contato };
   }
   if (az === "collab-uso-elimina") {
     await env.DB.prepare("DELETE FROM collab_uso WHERE id = ?").bind(id).run();
@@ -1639,6 +1683,7 @@ export default {
       if (url.pathname === "/otp/invia") return json(await otpInvia(env, body));
       if (url.pathname === "/otp/verifica") return json(await otpVerifica(env, body));
       if (url.pathname === "/gestore/login") return json(await gestLogin(env, body, ip));
+      if (url.pathname === "/collab/verifica") return json(await collabVerifica(env, body, ip));
       if (url.pathname === "/collab/dati") return json(await collabDati(env, body, ip));
       if (url.pathname === "/gestore/dati") return json(await gestDati(env, body));
       if (url.pathname === "/gestore/azione") return json(await gestAzione(env, body));
