@@ -644,6 +644,17 @@ body.has-cart .menu-list { padding-bottom: 80px; }
 .sospeso span { display: block; margin-top: 3px; font-size: 13px; line-height: 1.4; color: var(--muted); }
 
 /* Consegne di nuovo attive: l'omino porta via il cantiere, poi arriva lo scooter (ciclo lento di 14 s) */
+.avviso-rosso { display: flex; align-items: center; gap: 12px; margin: 14px 16px 4px; padding: 14px 16px; border-radius: 16px; background: linear-gradient(135deg, #D7263D, #A3122A); color: #fff; box-shadow: 0 8px 24px rgba(163, 18, 42, .35); }
+.avviso-rosso .ar-ico { font-size: 28px; flex: 0 0 auto; }
+.avviso-rosso b { display: block; font-size: 16px; line-height: 1.3; }
+.avviso-rosso span { display: block; margin-top: 3px; font-size: 14px; line-height: 1.45; opacity: .95; }
+.avviso-pop { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; padding: 20px; background: rgba(60, 0, 10, .55); backdrop-filter: blur(4px); animation: apIn .25s ease; }
+.avviso-pop .ap-card { width: min(420px, 100%); padding: 26px 22px 20px; border-radius: 22px; text-align: center; color: #fff; background: radial-gradient(120% 90% at 50% 0%, #E8384F 0%, #B3152E 60%, #8E0F24 100%); box-shadow: 0 24px 60px rgba(0, 0, 0, .45); }
+.avviso-pop .ap-ico { display: block; font-size: 44px; margin-bottom: 6px; }
+.avviso-pop h2 { margin: 0 0 12px; font-size: 21px; line-height: 1.25; color: #fff; }
+.avviso-pop p { margin: 6px 0; font-size: 17px; font-weight: 600; line-height: 1.4; }
+.avviso-pop .btn { margin-top: 16px; background: #fff; color: #A3122A; border: 0; font-weight: 800; }
+@keyframes apIn { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
 .sospeso.riaperto { border: 1.5px solid #3FB27F; background: rgba(63, 178, 127, .10); }
 .omino-anim { flex: 0 0 auto; color: var(--fg); overflow: hidden; }
 .omino-anim .oa-trans { animation: oa-via 14s ease-in-out infinite; }
