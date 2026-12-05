@@ -699,10 +699,14 @@ function renderHome() {
   const ay = $("#home-ayce"); if (ay) { ay.hidden = !ayceAttivo(); ay.innerHTML = ayceHTML(true); }
   $("#home-desc").innerHTML = (R.descrizione || []).map((p) => `<p>${esc(p)}</p>`).join("");
   const todayIdx = (new Date().getDay() + 6) % 7; // lunedì = 0
-  $("#home-hours").innerHTML = (R.orari || []).map((o, i) => {
+  $("#home-hours").innerHTML = (R.orari || []).map((o0, i) => {
+    // questa settimana: il giorno con un'eccezione mostra l'orario giusto
+    const d = new Date(); d.setDate(d.getDate() + ((i - todayIdx + 7) % 7)); const g = isoDate(d);
+    const o = { giorno: o0.giorno, ore: orarioDi(g) };
     const cls = [i === todayIdx ? "today" : "", /chius/i.test(o.ore) ? "closed" : ""].join(" ").trim();
     return `<dt class="${cls}">${esc(o.giorno)}${i === todayIdx ? " · oggi" : ""}</dt><dd class="${cls}">${o.ore.split("·").map((x) => esc(x.trim())).join("<br>")}</dd>`;
   }).join("");
+  avvisoRosso();
   $("#home-address").textContent = R.indirizzo || "";
   $("#home-maps").href = "https://maps.apple.com/?q=" + encodeURIComponent(`${R.nome} ${R.indirizzo}`);
   const tel = (R.telefono || "").replace(/[^\d+]/g, "");
@@ -812,6 +816,31 @@ function mostraModo() {
 const ORD = R.ordini || null;
 /* Consegne a domicilio sospese (config.js → ordini.consegnaSospesa): resta solo l'asporto */
 const SOSPESA = !!(ORD && ORD.consegnaSospesa);
+/* orario del giorno (con le eccezioni) */
+function orarioDi(iso) {
+  const dow = (parseISO(iso).getDay() + 6) % 7, o = R.orari || [];
+  if (chiusoData(iso)) return "Chiuso";
+  const ore = (o[dow] || {}).ore || "";
+  return /chius/i.test(ore) ? ((o.find((x) => !/chius/i.test(x.ore)) || {}).ore || ore) : ore;
+}
+/* avviso rosso (es. cambio del giorno di chiusura): riquadro in home + finestra una volta al giorno */
+function avvisoRosso() {
+  const a = R.avvisoRosso, vivo = a && isoDate(new Date()) <= a.fino;
+  let box = $("#avviso-rosso");
+  if (!vivo) { if (box) box.remove(); return; }
+  const html = `<span class="ar-ico" aria-hidden="true">📢</span><div><b>${esc(a.titolo)}</b><span>${esc(a.testo)}</span></div>`;
+  if (!box) { box = document.createElement("div"); box.id = "avviso-rosso"; box.className = "avviso-rosso"; box.setAttribute("role", "alert"); $(".hero").insertAdjacentElement("afterend", box); }
+  box.innerHTML = html;
+  const k = "yugo-avviso-" + a.fino + "-" + isoDate(new Date());
+  if (store.get(k, false) || $("#avviso-pop")) return;
+  store.set(k, true);
+  const pop = document.createElement("div"); pop.id = "avviso-pop"; pop.className = "avviso-pop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-modal", "true");
+  pop.innerHTML = `<div class="ap-card"><span class="ap-ico" aria-hidden="true">📢</span><h2>${esc(a.titolo)}</h2>
+    ${a.testo.split(/(?<=\.)\s+/).map((r) => `<p>${esc(r)}</p>`).join("")}<button class="btn btn-block" type="button">Ho capito</button></div>`;
+  pop.querySelector("button").onclick = () => pop.remove();
+  pop.onclick = (e) => { if (e.target === pop) pop.remove(); };
+  document.body.appendChild(pop);
+}
 const bannerSospesa = () => SOSPESA ? `<div class="sospeso" role="status"><svg class="cantiere" viewBox="0 0 64 52" width="58" height="47" aria-hidden="true"><defs><clipPath id="cant-clip"><rect x="5" y="12" width="54" height="14" rx="2"></rect></clipPath></defs><circle cx="14" cy="8" r="4" fill="#FF8A00"></circle><circle cx="50" cy="8" r="4" fill="#FF8A00"></circle><rect x="12.5" y="10" width="3" height="3" fill="#6B7280"></rect><rect x="48.5" y="10" width="3" height="3" fill="#6B7280"></rect><rect x="5" y="12" width="54" height="14" rx="2" fill="#F5B700"></rect><g clip-path="url(#cant-clip)" fill="#1F2937"><path d="M2 26 14 12h7L9 26Z"></path><path d="M16 26 28 12h7L23 26Z"></path><path d="M30 26 42 12h7L37 26Z"></path><path d="M44 26 56 12h7L51 26Z"></path></g><rect x="12" y="26" width="4" height="20" fill="#6B7280"></rect><rect x="48" y="26" width="4" height="20" fill="#6B7280"></rect><rect x="7" y="45" width="14" height="4" rx="1.5" fill="#4B5563"></rect><rect x="43" y="45" width="14" height="4" rx="1.5" fill="#4B5563"></rect></svg><div><b>Consegne a domicilio temporaneamente sospese</b><span>Puoi sempre ordinare da asporto e ritirare da noi.</span></div></div>` : "";
 /* Consegne riattivate: per qualche giorno un omino smonta piano piano il cantiere e arriva lo scooter */
 const RIAPERTA = !SOSPESA && ORD && ORD.consegnaRiapertaFino && isoDate(new Date()) <= ORD.consegnaRiapertaFino;
@@ -901,11 +930,17 @@ function aggiornaBarra() {
 }
 
 /* Giorni in cui si può ordinare: oggi e i prossimi giorni (ORD.giorniAvanti), senza i giorni di chiusura */
+/* giorno chiuso? (martedì di solito, con le eccezioni di una sola volta in config) */
+function chiusoData(iso) {
+  if ((R.chiusiExtra || []).includes(iso)) return true;
+  if ((R.apertiExtra || []).includes(iso)) return false;
+  return (R.giorniChiusi || []).includes(parseISO(iso).getDay());
+}
 function giorniOrdine() {
   const out = [], b = new Date();
   for (let i = 0; i <= (ORD.giorniAvanti ?? 5); i++) {
     const d = new Date(b.getFullYear(), b.getMonth(), b.getDate() + i);
-    if (!(R.giorniChiusi || []).includes(d.getDay())) out.push(isoDate(d));
+    if (!chiusoData(isoDate(d))) out.push(isoDate(d));
   }
   return out;
 }
@@ -1725,7 +1760,7 @@ function proposta() {
 function slotsFor(dateStr) {
   const d = parseISO(dateStr);
   const dow = d.getDay();
-  if ((R.giorniChiusi || []).includes(dow)) return null;
+  if (chiusoData(dateStr)) return null;
   const now = new Date();
   const isToday = isoDate(now) === dateStr;
   const minNow = now.getHours() * 60 + now.getMinutes() + 30;
@@ -2290,12 +2325,12 @@ function natanRisposta(k) {
     case "consiglio": return { t: `<p>Rispondi a 5 domande veloci (crudo, carne o pesce, piccante, quanti siete e budget) e ti preparo una proposta di piatti.</p>`,
       b: [["quiz", "Inizia le 5 domande"], ...altre] };
     case "aperto": {
-      const g = giornoRoma(), adesso = oraRoma().min, chiuso = (R.giorniChiusi || []).includes(g);
-      const fasce = String((R.orari || [])[(g + 6) % 7]?.ore || "").match(/\d{1,2}:\d{2}\s*–\s*\d{1,2}:\d{2}/g) || [];
+      const g = giornoRoma(), adesso = oraRoma().min, chiuso = chiusoData(isoDate(new Date()));
+      const fasce = String(orarioDi(isoDate(new Date())) || "").match(/\d{1,2}:\d{2}\s*–\s*\d{1,2}:\d{2}/g) || [];
       const ora = fasce.map((f) => f.split(/\s*–\s*/).map(minuti)).find(([a, b]) => adesso >= a && adesso < b);
       const prossima = fasce.map((f) => f.split(/\s*–\s*/)).find(([a]) => minuti(a) > adesso);
       let t;
-      if (chiuso) t = "Oggi siamo chiusi (il martedì è il nostro giorno di riposo). Puoi prenotare o ordinare per i prossimi giorni.";
+      if (chiuso) t = (R.chiusiExtra || []).includes(isoDate(new Date())) ? "Oggi siamo chiusi. Puoi prenotare o ordinare per i prossimi giorni." : "Oggi siamo chiusi (il martedì è il nostro giorno di riposo). Puoi prenotare o ordinare per i prossimi giorni.";
       else if (ora) t = `Sì, adesso siamo aperti! Chiudiamo alle ${fasce.find((f) => minuti(f.split(/\s*–\s*/)[0]) === ora[0]).split(/\s*–\s*/)[1]}.`;
       else if (prossima) t = `Adesso siamo chiusi. Oggi riapriamo alle ${prossima[0]}.`;
       else t = "Per oggi abbiamo chiuso. Domani ti aspettiamo!";
