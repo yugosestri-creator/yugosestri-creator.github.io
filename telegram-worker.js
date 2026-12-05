@@ -313,7 +313,7 @@ async function prenotazione(env, body, ip) {
     if (doc) await env.DB.prepare("UPDATE prenot SET stato = 'annullata' WHERE doc = ? AND uid = ?").bind(doc, u.uid).run();
   } else {
     const [y, m, d] = b.data.split("-").map(Number);
-    if (GIORNI_CHIUSI.includes(new Date(Date.UTC(y, m - 1, d)).getUTCDay())) throw new Errore("Il martedì siamo chiusi. Scegli un altro giorno.");
+    if (chiusoIl(b.data)) throw new Errore(CHIUSI_EXTRA.includes(b.data) ? "Quel giorno siamo chiusi. Scegli un altro giorno." : "Il martedì siamo chiusi. Scegli un altro giorno.");
     const ins = await env.DB.prepare("INSERT INTO prenot (doc, uid, email, nome, telefono, data, ora, persone, creato, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .bind(doc || null, u.uid, u.email, b.nome, b.telefono, b.data, b.ora, b.persone, adessoISO(), b.note).run();
     numero = ins.meta && ins.meta.last_row_id;
@@ -336,6 +336,8 @@ const COSTI_CONSEGNA = [[2.5, 1], [4, 2.5], [8, 3.5], [12.5, 5]]; // fino a … 
 // Oltre 8 km niente consegne nelle ore di punta
 const ZONA_NO_ORE = { "Da 8 a 15 km": [["12:30", "14:00"], ["19:30", "21:30"]], "Oltre 8 km": [["12:30", "14:00"], ["19:30", "21:30"]], "Moneglia": [["12:30", "14:00"], ["19:30", "21:30"]] };
 const GIORNI_CHIUSI = [2]; // martedì chiuso
+const APERTI_EXTRA = ["2026-12-08"], CHIUSI_EXTRA = ["2026-12-09"];   // eccezioni di una sola volta (come in config.js)
+const chiusoIl = (g) => CHIUSI_EXTRA.includes(g) ? true : APERTI_EXTRA.includes(g) ? false : GIORNI_CHIUSI.includes(new Date(g + "T12:00:00Z").getUTCDay());
 function giornoRoma() {
   const g = new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Rome", weekday: "short" }).format(new Date());
   return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(g);
@@ -569,7 +571,7 @@ async function ordine(env, body, ip) {
   const diff = Math.round((Date.parse(data + "T00:00:00Z") - Date.parse(oggiR + "T00:00:00Z")) / 86400e3);
   if (diff < 0 || diff > GIORNI_AVANTI) throw new Errore(`Si può ordinare da oggi fino a ${GIORNI_AVANTI} giorni dopo.`);
   const dow = new Date(data + "T12:00:00Z").getUTCDay();
-  if (GIORNI_CHIUSI.includes(dow)) throw new Errore(diff ? "Quel giorno siamo chiusi: scegli un altro giorno." : "Oggi siamo chiusi: gli ordini riaprono domani.");
+  if (chiusoIl(data)) throw new Errore(diff ? "Quel giorno siamo chiusi: scegli un altro giorno." : "Oggi siamo chiusi: gli ordini riaprono domani.");
   const ora = minutiRoma();
   const dentro = diff
     ? FASCE.some(([a, b]) => minuti(o.ora) >= minuti(a) && minuti(o.ora) <= minuti(b) + 30)
