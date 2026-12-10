@@ -506,8 +506,10 @@ async function aggiornaStorico(env) {
   const st = [];
   for (const r of v.results || []) st.push(env.DB.prepare("INSERT INTO storico (giorno, visite, ritorni) VALUES (?, ?, ?) ON CONFLICT(giorno) DO UPDATE SET visite = excluded.visite, ritorni = excluded.ritorni").bind(r.giorno, r.n || 0, r.r || 0));
   const og = {};
+  // il giorno più vecchio può essere già stato cancellato a metà dalla pulizia: quello non si riscrive
+  const minO = (o.results || []).reduce((m, r) => { const k = giornoOraRoma(new Date(r.creato)).giorno; return !m || k < m ? k : m; }, "");
   for (const r of o.results || []) {
-    const k = giornoOraRoma(new Date(r.creato)).giorno; if (k < limO) continue;
+    const k = giornoOraRoma(new Date(r.creato)).giorno; if (k < limO && k === minO) continue;
     const x = (og[k] = og[k] || { n: 0, inc: 0, c: 0, r: 0, a: 0 });
     if (String(r.stato || "").startsWith("annullat")) { x.a++; continue; }
     x.n++; x.inc += Number(r.totale) || 0; if (r.modo === "ritiro") x.r++; else x.c++;
@@ -516,7 +518,8 @@ async function aggiornaStorico(env) {
   const pg = {};
   for (const r of p.results || []) {
     if (r.stato !== "confermata") continue;
-    const k = giornoOraRoma(new Date(r.creato)).giorno, x = (pg[k] = pg[k] || { n: 0, p: 0 }); x.n++; x.p += Number(r.persone) || 0;
+    const k = giornoOraRoma(new Date(r.creato)).giorno, x = (pg[k] = pg[k] || { n: 0, p: 0, pr: 0, ce: 0 }), n = Number(r.persone) || 0;
+    x.n++; x.p += n; if (String(r.ora || "") < "17:00") x.pr += n; else x.ce += n;   // pranzo prima delle 17, poi cena
   }
   for (const [k, x] of Object.entries(pg)) st.push(env.DB.prepare("INSERT INTO storico (giorno, prenot, persone, pers_pranzo, pers_cena) VALUES (?, ?, ?, ?, ?) ON CONFLICT(giorno) DO UPDATE SET prenot = excluded.prenot, persone = excluded.persone, pers_pranzo = excluded.pers_pranzo, pers_cena = excluded.pers_cena").bind(k, x.n, x.p, x.pr, x.ce));
   for (let i = 0; i < st.length; i += 50) await env.DB.batch(st.slice(i, i + 50));
