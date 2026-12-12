@@ -153,10 +153,12 @@ window.YUGO_CONFIG = {
         "Per evitare sprechi: cibo avanzato con supplemento di € 5–10"
       ]
     },
-    // Menu pranzo (foto del 29 ottobre 2026) = menu cena senza questi piatti
-    nonAPranzo: [30, 37, 40, 41, 61, 62, 63, 81, 83, 84, 85, 104, 105, 106, 107, 108, 113, 114, 115, 118, 119, 120, 165, 166, 170, 177, 178, 179, 180, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320],
+    // Menu pranzo (PDF del 12 dicembre 2026) = menu cena senza questi piatti
+    nonAPranzo: [30, 37, 40, 41, 61, 62, 63, 81, 83, 84, 85, 104, 105, 106, 107, 108, 113, 114, 115, 118, 119, 120, 177, 178, 179, 180, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320],
     // A pranzo questi piatti si ordinano una volta a persona
     max1Pranzo: [17, 18, 19, 20, 96, 97, 98, 99, 112, 116, 117, 164],
+    // Menu del pranzo sfogliabile (solo al ristorante). Il QR stampato punta a questo file: non cambiargli nome.
+    menuPdfPranzo: "menu-pranzo.pdf",
     notaMenuPranzo: "Menu del pranzo. Dalle 16:00 trovi il menu della cena. Coperto € 2,00.",
     notaMenuCena: "Menu della cena, prezzi alla carta. Coperto € 2,00.",
     // Menu del ristorante (foto del 24 ottobre 2026): prezzi alla carta
