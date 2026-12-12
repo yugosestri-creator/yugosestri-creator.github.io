@@ -644,6 +644,11 @@ body.has-cart .menu-list { padding-bottom: 80px; }
 .sospeso span { display: block; margin-top: 3px; font-size: 13px; line-height: 1.4; color: var(--muted); }
 
 /* Consegne di nuovo attive: l'omino porta via il cantiere, poi arriva lo scooter (ciclo lento di 14 s) */
+.menu-pdf { display: flex; align-items: center; gap: 12px; margin: 10px 0 4px; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(201, 165, 90, .45); background: rgba(201, 165, 90, .08); color: inherit; text-decoration: none; }
+.menu-pdf[hidden] { display: none; }
+.menu-pdf > span:first-child { font-size: 26px; }
+.menu-pdf b { display: block; font-size: 15px; }
+.menu-pdf small { display: block; font-size: 13px; opacity: .75; }
 .avviso-rosso { display: flex; align-items: center; gap: 12px; margin: 14px 16px 4px; padding: 14px 16px; border-radius: 16px; background: linear-gradient(135deg, #D7263D, #A3122A); color: #fff; box-shadow: 0 8px 24px rgba(163, 18, 42, .35); }
 .avviso-rosso .ar-ico { font-size: 28px; flex: 0 0 auto; }
 .avviso-rosso b { display: block; font-size: 16px; line-height: 1.3; }
