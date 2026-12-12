@@ -804,6 +804,9 @@ function mostraModo() {
   const casa = MODO === "casa";
   $("#mode-label").innerHTML = casa ? (SOSPESA ? "Menu <b>a casa</b> · solo asporto" : "Menu <b>a casa</b> · asporto e consegna") : "Menu <b>al ristorante</b>";
   $("#menu-note").textContent = (casa ? R.notaMenuCasa : (aPranzo() ? R.notaMenuPranzo : R.notaMenuCena) || R.notaMenuRistorante) || "";
+  let pdf = $("#menu-pdf");
+  if (!pdf && R.menuPdfPranzo) { pdf = document.createElement("a"); pdf.id = "menu-pdf"; pdf.className = "menu-pdf"; pdf.target = "_blank"; pdf.rel = "noopener"; pdf.href = R.menuPdfPranzo; pdf.innerHTML = `<span aria-hidden="true">📄</span><span><b>Menu All You Can Eat pranzo</b><small>Sfoglia il menu completo con le foto (PDF)</small></span>`; $("#menu-note").insertAdjacentElement("afterend", pdf); }
+  if (pdf) pdf.hidden = casa;   // solo al ristorante
   const box = $("#menu-ayce");
   if (box) { box.hidden = casa || !ayceAttivo(); box.innerHTML = casa ? "" : ayceHTML(false); }
   disegnaFamily();
