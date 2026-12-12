@@ -158,7 +158,7 @@ window.YUGO_CONFIG = {
     // A pranzo questi piatti si ordinano una volta a persona
     max1Pranzo: [17, 18, 19, 20, 96, 97, 98, 99, 112, 116, 117, 164],
     // Menu del pranzo sfogliabile (solo al ristorante). Il QR stampato punta a questo file: non cambiargli nome.
-    menuPdfPranzo: "menu-pranzo.pdf",
+    menuPdfPranzo: "pranzo.pdf",
     notaMenuPranzo: "Menu del pranzo. Dalle 16:00 trovi il menu della cena. Coperto € 2,00.",
     notaMenuCena: "Menu della cena, prezzi alla carta. Coperto € 2,00.",
     // Menu del ristorante (foto del 24 ottobre 2026): prezzi alla carta
