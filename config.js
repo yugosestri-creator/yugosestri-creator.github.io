@@ -89,6 +89,7 @@ window.YUGO_CONFIG = {
     ordini: {
       // Consegne a domicilio: metti true per sospenderle
       consegnaSospesa: false,
+      fasceConsegna: [["12:30", "15:00"], ["19:30", "22:45"]], // orari di consegna a domicilio
       // Avviso "consegne di nuovo attive" (con l'omino che smonta il cantiere) visibile fino a questo giorno compreso
       consegnaRiapertaFino: "2026-11-09",
       justEat: "https://www.justeat.it/restaurants-yugo-sushi-experience-sestri-levante/menu",

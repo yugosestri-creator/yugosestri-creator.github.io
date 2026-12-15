@@ -957,10 +957,14 @@ const nomeGiorno = (iso) => {
 function fasceGiorno(data) {
   const now = new Date(), oggi = data === isoDate(now), m = now.getHours() * 60 + now.getMinutes(), anticipo = ORD.anticipo || 40;
   const slots = [];
-  for (const [da, a] of ORD.fasce || []) {
+  const domicilio = ordDati.modo === "consegna";
+  const fasce = domicilio ? (ORD.fasceConsegna || ORD.fasce || []) : (ORD.fasce || []);
+  for (const [da, a] of fasce) {
     const s = toMin(da), e = toMin(a);
-    if (oggi && m > e) continue; // dopo le 14:30 e dopo le 22:00 niente ordini per oggi
-    for (let t = s; t <= e + 30; t += 15) if (!oggi || t >= m + anticipo) slots.push(fromMin(t));
+    if (!domicilio && oggi && m > e) continue;
+    // Le fasce di domicilio indicano direttamente il primo e l'ultimo orario disponibile.
+    const ultimo = domicilio ? e : e + 30;
+    for (let t = s; t <= ultimo; t += 15) if (!oggi || t >= m + anticipo) slots.push(fromMin(t));
   }
   return { slots };
 }
@@ -1359,7 +1363,7 @@ function disegnaCarrello() {
     <div class="field"><span class="label">${consegna ? "A che ora lo vuoi" : "A che ora passi"}</span>
       ${chiusoOggi ? `<p class="notice">Oggi siamo chiusi: gli ordini riaprono domani.</p>`
         : soloPunta ? `<p class="notice">Per questa distanza oggi non ci sono più orari fuori dalle ore di punta: scegli un altro giorno o il ritiro.</p>`
-        : chiuso ? `<p class="notice">Per oggi gli ordini sono chiusi. Si ordina dalle ${esc((ORD.fasce || []).map(([a, b]) => a + " alle " + b).join(" e dalle "))}.</p>`
+        : chiuso ? `<p class="notice">Per oggi gli ordini sono chiusi. Si ordina dalle ${esc((consegna ? (ORD.fasceConsegna || ORD.fasce || []) : (ORD.fasce || [])).map(([a, b]) => a + " alle " + b).join(" e dalle "))}.</p>`
         : `<div id="o-ore">${[["Pranzo", slots.filter((t) => t < "17:00")], ["Cena", slots.filter((t) => t >= "17:00")]].filter(([, l]) => l.length).map(([n, l]) => `<p class="pick-gr">${n}</p><div class="pick-grid">${l.map((t) => `<button type="button" class="pick" data-t="${t}" aria-pressed="${t === d.ora}">${t}</button>`).join("")}</div>`).join("")}</div>`}</div>
     <div class="field"><label for="o-nome">Nome</label><input class="input" id="o-nome" autocomplete="name" value="${esc(d.nome || (user && user.nome) || "")}"></div>
     <div class="field"><label for="o-tel">Telefono</label><input class="input" id="o-tel" type="tel" inputmode="tel" autocomplete="tel" placeholder="+39 333 123 4567" value="${esc(d.telefono || store.get("yugo-draft", {}).telefono || "")}"></div>

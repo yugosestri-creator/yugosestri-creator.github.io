@@ -343,6 +343,7 @@ function giornoRoma() {
   return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(g);
 }
 const FASCE = [["12:00", "14:30"], ["19:00", "22:00"]]; // orari di consegna/ritiro; dopo le 14:30 e le 22:00 niente ordini
+const FASCE_CONSEGNA = [["12:30", "15:00"], ["19:30", "22:45"]]; // ora italiana, estremi inclusi
 const MINIMO = 20;
 const CONSEGNA_SOSPESA = false; // metti true per sospendere le consegne a domicilio
 const GIORNI_AVANTI = 5; // ordini da oggi fino a 5 giorni dopo
@@ -576,10 +577,12 @@ async function ordine(env, body, ip) {
   const dow = new Date(data + "T12:00:00Z").getUTCDay();
   if (chiusoIl(data)) throw new Errore(diff ? "Quel giorno siamo chiusi: scegli un altro giorno." : "Oggi siamo chiusi: gli ordini riaprono domani.");
   const ora = minutiRoma();
-  const dentro = diff
-    ? FASCE.some(([a, b]) => minuti(o.ora) >= minuti(a) && minuti(o.ora) <= minuti(b) + 30)
-    : FASCE.some(([a, b]) => ora <= minuti(b) && minuti(o.ora) >= minuti(a) && minuti(o.ora) <= minuti(b) + 30 && minuti(o.ora) >= ora + 15);
-  if (!dentro) throw new Errore("Orario non disponibile. Si ordina dalle 12:00 alle 14:30 e dalle 19:00 alle 22:00");
+  const dentro = consegna
+    ? FASCE_CONSEGNA.some(([a, b]) => minuti(o.ora) >= minuti(a) && minuti(o.ora) <= minuti(b) && (diff > 0 || minuti(o.ora) >= ora + 15))
+    : diff
+      ? FASCE.some(([a, b]) => minuti(o.ora) >= minuti(a) && minuti(o.ora) <= minuti(b) + 30)
+      : FASCE.some(([a, b]) => ora <= minuti(b) && minuti(o.ora) >= minuti(a) && minuti(o.ora) <= minuti(b) + 30 && minuti(o.ora) >= ora + 15);
+  if (!dentro) throw new Errore(consegna ? "Orario non disponibile. Consegne dalle 12:30 alle 15:00 e dalle 19:30 alle 22:45." : "Orario non disponibile. Si ordina dalle 12:00 alle 14:30 e dalle 19:00 alle 22:00");
   const sub = Math.round(righe.reduce((a, r) => a + r.q * r.prezzo, 0) * 100) / 100;
   // Consegna: il costo lo conferma il ristorante dopo aver guardato la distanza su Google Maps (Gestore o /consegna su Telegram)
   const costo = 0;
