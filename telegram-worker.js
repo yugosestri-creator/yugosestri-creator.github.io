@@ -336,7 +336,7 @@ const COSTI_CONSEGNA = [[2.5, 1], [4, 2.5], [8, 3.5], [12.5, 5]]; // fino a … 
 // Oltre 8 km niente consegne nelle ore di punta
 const ZONA_NO_ORE = { "Da 8 a 15 km": [["12:30", "14:00"], ["19:30", "21:30"]], "Oltre 8 km": [["12:30", "14:00"], ["19:30", "21:30"]], "Moneglia": [["12:30", "14:00"], ["19:30", "21:30"]] };
 const GIORNI_CHIUSI = [2]; // martedì chiuso
-const APERTI_EXTRA = ["2026-12-08"], CHIUSI_EXTRA = ["2026-12-09"];   // eccezioni di una sola volta (come in config.js)
+const APERTI_EXTRA = ["2026-12-08", "2026-12-22"], CHIUSI_EXTRA = ["2026-12-09"];   // eccezioni di una sola volta (come in config.js)
 const chiusoIl = (g) => CHIUSI_EXTRA.includes(g) ? true : APERTI_EXTRA.includes(g) ? false : GIORNI_CHIUSI.includes(new Date(g + "T12:00:00Z").getUTCDay());
 function giornoRoma() {
   const g = new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Rome", weekday: "short" }).format(new Date());
