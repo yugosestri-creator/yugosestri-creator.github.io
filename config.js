@@ -89,6 +89,8 @@ window.YUGO_CONFIG = {
     ordini: {
       // Consegne a domicilio: metti true per sospenderle
       consegnaSospesa: false,
+      // Giorni singoli senza consegne (solo ritiro). Mettere la stessa data anche in telegram-worker.js → CONSEGNA_SOSPESA_GIORNI
+      consegnaSospesaGiorni: ["2026-12-17"],
       fasceConsegna: [["12:30", "15:00"], ["19:30", "22:45"]], // orari di consegna a domicilio
       // Avviso "consegne di nuovo attive" (con l'omino che smonta il cantiere) visibile fino a questo giorno compreso
       consegnaRiapertaFino: "2026-11-09",
