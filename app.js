@@ -818,6 +818,7 @@ function mostraModo() {
 /* ------------------------------------------------------------------ */
 const ORD = R.ordini || null;
 /* Consegne a domicilio sospese (config.js → ordini.consegnaSospesa): resta solo l'asporto */
+if (ORD && (ORD.consegnaSospesaGiorni || []).includes(new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Rome" }))) ORD.consegnaSospesa = true;   // solo oggi niente consegne
 const SOSPESA = !!(ORD && ORD.consegnaSospesa);
 /* orario del giorno (con le eccezioni) */
 function orarioDi(iso) {
