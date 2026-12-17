@@ -346,6 +346,7 @@ const FASCE = [["12:00", "14:30"], ["19:00", "22:00"]]; // orari di consegna/rit
 const FASCE_CONSEGNA = [["12:30", "15:00"], ["19:30", "22:45"]]; // ora italiana, estremi inclusi
 const MINIMO = 20;
 const CONSEGNA_SOSPESA = false; // metti true per sospendere le consegne a domicilio
+const CONSEGNA_SOSPESA_GIORNI = ["2026-12-17"]; // giorni singoli senza consegne (come config.js → consegnaSospesaGiorni)
 const GIORNI_AVANTI = 5; // ordini da oggi fino a 5 giorni dopo
 /* Promo di novembre: buono di benvenuto 20% a chi si registra (una volta, SOLO al ristorante),
    10% sul primo ordine da casa, consegna o ritiro (una volta). Il 10% social si mostra alla cassa. */
@@ -575,6 +576,7 @@ async function ordine(env, body, ip) {
   const diff = Math.round((Date.parse(data + "T00:00:00Z") - Date.parse(oggiR + "T00:00:00Z")) / 86400e3);
   if (diff < 0 || diff > GIORNI_AVANTI) throw new Errore(`Si può ordinare da oggi fino a ${GIORNI_AVANTI} giorni dopo.`);
   const dow = new Date(data + "T12:00:00Z").getUTCDay();
+  if (consegna && CONSEGNA_SOSPESA_GIORNI.includes(data)) throw new Errore("Quel giorno non facciamo consegne a domicilio: puoi ordinare da asporto e ritirare da noi.");
   if (chiusoIl(data)) throw new Errore(diff ? "Quel giorno siamo chiusi: scegli un altro giorno." : "Oggi siamo chiusi: gli ordini riaprono domani.");
   const ora = minutiRoma();
   const dentro = consegna
