@@ -1328,8 +1328,9 @@ function disegnaCarrello() {
   const tot = Math.round((sub - meno - menoCr + costo) * 100) / 100;
   const giorni = giorniOrdine();
   if (!giorni.includes(d.data) || !fasceGiorno(d.data).slots.length) d.data = giorni.find((g) => fasceGiorno(g).slots.length) || "";
-  const tutti = d.data ? fasceGiorno(d.data).slots : [], punta = false;
-  const slots = punta ? tutti.filter((t) => !oraDiPunta(zona, t)) : tutti, chiusoOggi = false, soloPunta = punta && tutti.length && !slots.length;
+  const LON = ORD.lontano || null;
+  const tutti = d.data ? fasceGiorno(d.data).slots : [], punta = !!(consegna && LON && distKm && distQui.km > LON.oltreKm);   // oltre 6 km: niente consegne 19–21
+  const slots = punta ? tutti.filter((t) => !oraDiPunta(LON, t)) : tutti, chiusoOggi = false, soloPunta = punta && tutti.length && !slots.length;
   if (!slots.includes(d.ora)) d.ora = slots[0] || "";
   const chiuso = !slots.length;
   const sottoMinimo = consegna && sub < (ORD.minimo || 0);
@@ -1364,6 +1365,7 @@ function disegnaCarrello() {
     <div class="field"><span class="label">${consegna ? "A che ora lo vuoi" : "A che ora passi"}</span>
       ${chiusoOggi ? `<p class="notice">Oggi siamo chiusi: gli ordini riaprono domani.</p>`
         : soloPunta ? `<p class="notice">Per questa distanza oggi non ci sono più orari fuori dalle ore di punta: scegli un altro giorno o il ritiro.</p>`
+        : punta && !chiuso ? `<p class="notice">Sei a più di ${String(LON.oltreKm).replace(".", ",")} km: dalle ${LON.noOre.map(([a, b]) => a + " alle " + b).join(" e dalle ")} non consegniamo così lontano, è l'ora più piena. Scegli un orario fuori da questa fascia, oppure chiamaci al <a href="tel:${esc((R.telefono || "").replace(/\s/g, ""))}">${esc(R.telefono || "")}</a> prima delle 19:00.</p>${`<div id="o-ore">${[["Pranzo", slots.filter((t) => t < "17:00")], ["Cena", slots.filter((t) => t >= "17:00")]].filter(([, l]) => l.length).map(([n, l]) => `<p class="pick-gr">${n}</p><div class="pick-grid">${l.map((t) => `<button type="button" class="pick" data-t="${t}" aria-pressed="${t === d.ora}">${t}</button>`).join("")}</div>`).join("")}</div>`}`
         : chiuso ? `<p class="notice">Per oggi gli ordini sono chiusi. Si ordina dalle ${esc((consegna ? (ORD.fasceConsegna || ORD.fasce || []) : (ORD.fasce || [])).map(([a, b]) => a + " alle " + b).join(" e dalle "))}.</p>`
         : `<div id="o-ore">${[["Pranzo", slots.filter((t) => t < "17:00")], ["Cena", slots.filter((t) => t >= "17:00")]].filter(([, l]) => l.length).map(([n, l]) => `<p class="pick-gr">${n}</p><div class="pick-grid">${l.map((t) => `<button type="button" class="pick" data-t="${t}" aria-pressed="${t === d.ora}">${t}</button>`).join("")}</div>`).join("")}</div>`}</div>
     <div class="field"><label for="o-nome">Nome</label><input class="input" id="o-nome" autocomplete="name" value="${esc(d.nome || (user && user.nome) || "")}"></div>
