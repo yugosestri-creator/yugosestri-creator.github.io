@@ -109,6 +109,8 @@ window.YUGO_CONFIG = {
         { nome: "Da 8 a 12,5 km", fino: 12.5, costo: 5 }
       ],
       maxKm: 12.5,
+      // Oltre questi km niente consegne in queste ore (ora più piena: andata e ritorno = 1 ora). Uguale in telegram-worker.js → LONTANO_*
+      lontano: { oltreKm: 6, noOre: [["19:00", "21:00"]] },
       // Vie che sulla mappa gratuita non ci sono: aggiungile qui (nome, paese e posizione del paese o della via)
       vieExtra: [
         { via: "Via Arturo Rossi", paese: "Castiglione Chiavarese", lat: 44.27409, lon: 9.51468 }
