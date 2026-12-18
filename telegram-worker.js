@@ -334,6 +334,8 @@ const ZONA_KM = [[2.5, "Fino a 2,5 km"], [4, "Da 2,5 a 4 km"], [8, "Da 4 a 8 km"
 const MAX_KM = 12.5; // oltre 12,5 km in auto non consegniamo
 const COSTI_CONSEGNA = [[2.5, 1], [4, 2.5], [8, 3.5], [12.5, 5]]; // fino a … km → € (il ristorante sceglie guardando Google Maps)
 // Oltre 8 km niente consegne nelle ore di punta
+// Oltre 6 km niente consegne dalle 19 alle 21 (ora più piena: andata e ritorno = 1 ora). Uguale in config.js → ordini.lontano
+const LONTANO_KM = 6, LONTANO_NO_ORE = [["19:00", "21:00"]];
 const ZONA_NO_ORE = { "Da 8 a 15 km": [["12:30", "14:00"], ["19:30", "21:30"]], "Oltre 8 km": [["12:30", "14:00"], ["19:30", "21:30"]], "Moneglia": [["12:30", "14:00"], ["19:30", "21:30"]] };
 const GIORNI_CHIUSI = [2]; // martedì chiuso
 const APERTI_EXTRA = ["2026-12-08", "2026-12-22"], CHIUSI_EXTRA = ["2026-12-09"];   // eccezioni di una sola volta (come in config.js)
@@ -594,6 +596,9 @@ async function ordine(env, body, ip) {
   }
   // distanza calcolata dal sito: se la fascia scelta è più economica, lo segnaliamo al ristorante
   if (consegna && o.km != null && o.km > MAX_KM) throw new Errore(`Consegniamo fino a 12,5 km dal ristorante: il tuo indirizzo è a circa ${String(o.km).replace(".", ",")} km. Puoi scegliere il ritiro.`);
+  const lontano = consegna && o.km != null && Number(o.km) > LONTANO_KM;
+  if (lontano && LONTANO_NO_ORE.some(([a, b]) => minuti(o.ora) >= minuti(a) && minuti(o.ora) < minuti(b)))
+    throw new Errore(`Sei a più di ${LONTANO_KM} km: dalle 19:00 alle 21:00 non consegniamo così lontano. Scegli un orario dopo le 21:00 o chiamaci prima delle 19:00.`);
   const fasciaKm = null;
   const kmTesto = fasciaKm ? `🛣 circa ${String(o.km).replace(".", ",")} km in auto${o.trovato ? ` (${o.trovato})` : ""}`
     : consegna && o.paese ? `🛣 Via non trovata sulla mappa: costo calcolato dal paese «${o.paese}». Controlla l'indirizzo.` : null;
@@ -627,6 +632,7 @@ async function ordine(env, body, ip) {
     consegna ? `🛵 NUOVO ORDINE n. ${numero} – CONSEGNA` : `🥡 NUOVO ORDINE n. ${numero} – RITIRO`, "",
     `👤 ${o.nome}`, `📞 ${o.telefono}`,
     consegna ? `📍 ${o.indirizzo}` : "📍 Ritiro al ristorante",
+    lontano ? `🚩 OLTRE ${LONTANO_KM} KM: circa ${String(o.km).replace(".", ",")} km${o.trovato ? ` (${o.trovato})` : ""}` : null,
     kmTesto, kmAvviso,
     consegna && o.indirizzo ? `🗺 Google Maps: https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${encodeURIComponent(/liguria|italia/i.test(o.indirizzo) ? o.indirizzo : o.indirizzo + ", Liguria, Italia")}` : null,
     `🕗 ${quando}`, "", ...lista, "",
@@ -641,6 +647,7 @@ async function ordine(env, body, ip) {
     consegna ? `🛵 新订单 ${numero}号 – 外送` : `🥡 新订单 ${numero}号 – 自取`, "",
     `👤 姓名：${o.nome}`, `📞 电话：${o.telefono}`,
     consegna ? `📍 地址：${o.indirizzo}` : "📍 到店自取",
+    lontano ? `🚩 超过 ${LONTANO_KM} 公里：约 ${o.km} 公里` : null,
     fasciaKm ? `🛣 约 ${o.km} 公里${kmAvviso ? `（⚠️ 应为「${fasciaKm}」${eur(ZONE[fasciaKm])}，请核对地址）` : ""}` : consegna && o.paese ? `🛣 地图上找不到这条街：按城镇「${o.paese}」计算配送费，请核对地址。` : null,
     `🕗 时间：${quandoZh}`, "", ...lista, "",
     consegna || sconto ? `菜品 ${eur(sub)}${sconto ? ` − ${sconto.zh} ${sconto.perc}%（${eur(meno)}）` : ""}${consegna ? " + 配送费（待确认）" : ""}` : null,
