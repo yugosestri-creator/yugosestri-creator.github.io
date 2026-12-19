@@ -75,10 +75,10 @@ window.YUGO_CONFIG = {
     ],
     giorniChiusi: [2], // 0 = domenica … 2 = martedì
     // Eccezioni di una sola volta (aaaa-mm-gg). Cambiale anche in telegram-worker.js (APERTI_EXTRA / CHIUSI_EXTRA).
-    apertiExtra: ["2026-12-08", "2026-12-22"],   // martedì 8 e martedì 22 dicembre aperti
-    chiusiExtra: ["2026-12-09"],   // mercoledì 9 dicembre chiusi
+    apertiExtra: ["2026-12-08", "2026-12-22", "2026-12-29"],   // martedì 8, 22 e 29 dicembre aperti
+    chiusiExtra: ["2026-12-09", "2026-12-28"],   // mercoledì 9 e lunedì 28 dicembre chiusi
     // Avviso rosso in home (e finestra all'apertura) fino a questo giorno compreso
-    avvisoRosso: { fino: "2026-12-08", titolo: "Questa settimana cambia il giorno di chiusura", testo: "Martedì 8 dicembre siamo APERTI. Mercoledì 9 dicembre siamo CHIUSI." },
+    avvisoRosso: { fino: "2026-12-28", titolo: "Orari delle feste", testo: "Martedì 22 e martedì 29 dicembre siamo APERTI. Lunedì 28 dicembre siamo CHIUSI." },
     maxPersone: 12,
     giorniPrenotabili: 92,   // si prenota da oggi fino a 3 mesi dopo
 
