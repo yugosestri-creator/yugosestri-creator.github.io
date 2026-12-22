@@ -1370,7 +1370,7 @@ function disegnaCarrello() {
         : `<div id="o-ore">${[["Pranzo", slots.filter((t) => t < "17:00")], ["Cena", slots.filter((t) => t >= "17:00")]].filter(([, l]) => l.length).map(([n, l]) => `<p class="pick-gr">${n}</p><div class="pick-grid">${l.map((t) => `<button type="button" class="pick" data-t="${t}" aria-pressed="${t === d.ora}">${t}</button>`).join("")}</div>`).join("")}</div>`}</div>
     <div class="field"><label for="o-nome">Nome</label><input class="input" id="o-nome" autocomplete="name" value="${esc(d.nome || (user && user.nome) || "")}"></div>
     <div class="field"><label for="o-tel">Telefono</label><input class="input" id="o-tel" type="tel" inputmode="tel" autocomplete="tel" placeholder="+39 333 123 4567" value="${esc(d.telefono || store.get("yugo-draft", {}).telefono || "")}"></div>
-    ${F && F.bibite ? `<div class="field"><label for="o-bib">Bibite in lattina incluse (${F.bibite})</label><input class="input" id="o-bib" placeholder="Coca-Cola, Fanta, Sprite… (se lasci vuoto: Coca-Cola)" value="${esc(d.bibita || "")}"></div>` : ""}
+    ${F && F.bibite ? `<div class="field"><label>Bibite in lattina incluse (${F.bibite})</label>${Array.from({ length: F.bibite }, (_, k) => { const sc = (d.bibita || "").split(",").map((x) => x.trim())[k] || "Coca-Cola"; return `<select class="input o-bib" aria-label="Bibita ${k + 1}"${k ? ' style="margin-top:6px"' : ""}>${["Coca-Cola", "Fanta", "Sprite", "Estathè"].map((x) => `<option${x === sc ? " selected" : ""}>${x}</option>`).join("")}</select>`; }).join("")}</div>` : ""}
     ${!user && promoOnline() ? `<p class="ord-risparmio">🎉 Primo ordine dal sito? Hai il 10% di sconto: lo calcoliamo quando invii.</p>` : ""}
     <div class="field"><label for="o-note">Note (facoltativo)</label><textarea class="input" id="o-note" placeholder="Allergie, menu Family, bacchette…">${esc(d.note || "")}</textarea></div>
     <div class="field"><label for="o-cod">Codice creatore (facoltativo)</label>
@@ -1398,7 +1398,7 @@ function disegnaCarrello() {
     if ($("#o-zona")) d.zona = Number($("#o-zona").value);
     if ($("#o-ind")) d.indirizzo = $("#o-ind").value;
     d.nome = $("#o-nome").value; d.telefono = $("#o-tel").value; d.note = $("#o-note").value;
-    if ($("#o-bib")) d.bibita = $("#o-bib").value;
+    if (document.querySelector(".o-bib")) d.bibita = [...document.querySelectorAll(".o-bib")].map((x) => x.value).join(", ");
     if ($("#o-cod") && !d.cr) d.codice = $("#o-cod").value;
     store.set("yugo-ordine-dati", { ...d, note: "", cr: null, codice: "" });
   };
@@ -1513,7 +1513,7 @@ function disegnaCarrello() {
         ...(consegna && d.dist && d.dist.km != null && d.dist.ind === d.indirizzo.trim() ? { km: d.dist.km, trovato: d.dist.dove } : {}),
         ...(consegna && d.dist && d.dist.paese && d.dist.ind === d.indirizzo.trim() ? { paese: d.dist.paese } : {}),
         nome: d.nome, telefono: d.telefono, ...(d.cr ? { codice: d.cr.codice } : {}),
-        note: (consegna && distForzato ? (distQui.numeroNo ? "⚠️ NUMERO CIVICO NON TROVATO nello stradario: verificare con il cliente. " : "⚠️ VIA NON TROVATA nello stradario: verificare con il cliente. ") : "") + (F && F.bibite ? `Bibite: ${(d.bibita || "").trim() || "Coca-Cola (non scelta dal cliente)"}. ` : "") + d.note,
+        note: (consegna && distForzato ? (distQui.numeroNo ? "⚠️ NUMERO CIVICO NON TROVATO nello stradario: verificare con il cliente. " : "⚠️ VIA NON TROVATA nello stradario: verificare con il cliente. ") : "") + (F && F.bibite ? `Bibite: ${(d.bibita || "").trim() || "Coca-Cola"}. ` : "") + d.note,
         righe: (F ? [{ n: null, nome: F.nome, prezzo: F.prezzo, q: 1 }] : []).concat(righeCarrello().map(({ n, nome, prezzo, q }) => ({ n, nome, prezzo: F ? 0 : prezzo, q }))) };
       const res = DEMO ? { ok: true, numero: Math.floor(Math.random() * 90) + 10 } : await api("/ordine", { idToken: user && backend ? await backend.token().catch(() => "") : "", lang: (window.YUGO_I18N && window.YUGO_I18N.lang) || "it", ...ordine });
       carrello = {}; salvaCarrello(); aggiornaBarra(); ridisegnaQta(); d.cr = null; d.codice = "";
