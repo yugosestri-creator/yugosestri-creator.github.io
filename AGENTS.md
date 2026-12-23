@@ -99,6 +99,8 @@ Le colonne nuove si aggiungono in `NUOVE_COLONNE` con `ALTER TABLE ... ADD COLUM
 - **Prezzi degli ordini:** li calcola il server da `config.js` (`prezzaRighe`); quelli mandati dal telefono vengono ignorati.
 - **Allergeni:** `config.js` → `allergeni` (numero del piatto → numeri 1–14) e `allergeniNomi`. Compaiono accanto ai piatti e nel riepilogo.
 - **Pagamenti online (Stripe):** il commento «pagamenti online» nel worker spiega tutto il giro. Con una chiave di prova si vedono solo aprendo `yugosestri.com/?provapagamenti=1`. Gli ordini in attesa stanno in `ordini_attesa` e diventano ordini veri (e arrivano su Telegram) solo quando Stripe conferma il pagamento. Se il ristorante annulla un ordine pagato, il rimborso parte da solo.
+- **Modi di pagare:** elenco `METODI` nel worker (carta con Apple Pay e Google Pay, PayPal, Satispay, Revolut, Amazon Pay). Si accendono e si spengono su Stripe → Impostazioni → Pagamenti → Metodi di pagamento: quelli spenti il sito li toglie da solo. PayPal è spento finché Sun non apre un conto PayPal Business.
+- **Mai un supplemento per chi paga con carta** (o con un altro metodo): è vietato dall'art. 62 del Codice del consumo. Un costo di servizio è possibile solo se è uguale per tutti gli ordini.
 - **Sicurezza:** `/setup` e `/gestore/nuovo-codice` vogliono la password; dopo 5 errori l'IP aspetta 10 minuti; nel database delle sessioni del Gestore c'è solo l'impronta; i dati personali vecchi si cancellano in `pulizia`.
 - **Prenotazioni** fino a 3 mesi in anticipo.
 - **Collaborazioni:**
