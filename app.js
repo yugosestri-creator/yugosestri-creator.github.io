@@ -359,7 +359,7 @@ function renderPromo() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Invita amici: link personale, barra, premi e coupon                 */
+/* Collegamento col server, e i vecchi coupon di «Invita amici»         */
 /* ------------------------------------------------------------------ */
 /* Su yugosestri.com il server è lo stesso del sito; dal vecchio indirizzo si usa quello scritto in config.js */
 const SU_DOMINIO = /(^|\.)yugosestri\.com$/.test(location.hostname);
@@ -374,8 +374,6 @@ if (SU_DOMINIO && !DEMO) fetch(WORKER + "/pagamenti/stato").then((r) => r.json()
 /* I nomi da mostrare sotto «Adesso, online»: quelli in più li dice il server, solo se su Stripe sono accesi */
 const NOMI_PAGA = { paypal: "PayPal", satispay: "Satispay", revolut_pay: "Revolut", amazon_pay: "Amazon Pay" };
 const modiPaga = () => `<div class="paga-modi"><span>Carta</span>${["Apple Pay", "Google Pay", ...((PAGA && PAGA.metodi) || []).map((m) => NOMI_PAGA[m]).filter(Boolean)].map((x) => `<span class="notranslate">${x}</span>`).join("")}</div>`;
-const SITO = location.origin + location.pathname.replace(/[^/]*$/, "");
-const linkInvito = (c) => `${SITO}invito/${c}`;
 /* Testo del premio di un coupon (il livello 9 dà due buoni: cena gratis + sconto) */
 const premioCoupon = (c) => c.livello >= 9 && c.tipo === "cena" ? "una cena gratis per una persona"
   : c.livello >= 9 && c.tipo === "sconto" ? "−15% per una persona" : premioDi(c.livello);
@@ -447,127 +445,29 @@ function verifyBox(box) {
   };
 }
 
+/* «Invita amici» è chiuso dal 23/12/2026 (la legge non permette premi in cambio di follow): chi ha già un coupon, o la barra piena, lo usa ancora */
 async function renderInvite() {
   const area = $("#invite-area"); if (!area) return;
-  area.hidden = !WORKER; if (!WORKER) return;
-  if (!backend || user === undefined) { area.innerHTML = `<p class="muted">Caricamento…</p>`; return; }
-  if (!user) { area.innerHTML = `<article class="block invite"><span class="promo-tag">Seguici e vinci</span><p>Accedi o registrati qui sopra: poi scrivi il tuo Instagram e TikTok e riempi la barra dei premi.</p></article>`; return; }
-  if (!area.innerHTML.trim()) area.innerHTML = `<p class="muted">Caricamento…</p>`;
-  try { drawInvite(area, await api("/promo/me", { idToken: await backend.token() })); }
-  catch (e) { area.innerHTML = `<article class="block invite"><p class="error">${esc(e.message)}</p></article>`; }
+  if (!WORKER || DEMO || !backend || !user) { area.hidden = true; return; }
+  try { drawInvite(area, await api("/promo/me", { idToken: await backend.token() })); } catch { area.hidden = true; }
 }
-
-/* I tuoi social: ogni profilo Instagram o TikTok che ci segue vale 1 punto nella barra */
-function socialBox(me) {
-  const S = R.social || {};
-  const so = Array.isArray(me.social) ? me.social
-    : Object.entries(me.social || {}).map(([pf, x]) => (typeof x === "object" ? { pf, ...x } : { pf, us: x, stato: "ok" }));
-  const nomePf = (pf) => (pf === "tiktok" ? "TikTok" : "Instagram"), icona = (pf) => (pf === "tiktok" ? "🎵" : "📸");
-  const stato = (x) => x.stato === "ok" ? `<span class="so-st ok">✅ +1 punto</span>`
-    : x.stato === "no" ? `<span class="so-st no">❌ Non ci segue</span>` : `<span class="so-st att">⏳ In verifica</span>`;
-  const lista = so.length ? `<ul class="so-list">${so.map((x) => `<li>
-      <span class="so-ic" aria-hidden="true">${icona(x.pf)}</span>
-      <span class="so-nome"><b class="notranslate">@${esc(x.us)}</b><small>${nomePf(x.pf)}</small></span>
-      ${stato(x)}
-      ${x.stato !== "ok" ? `<button type="button" class="so-x" data-togli="${esc(x.pf + ":" + x.us)}" aria-label="Togli">✕</button>` : ""}
-    </li>`).join("")}</ul>
-    ${so.some((x) => x.stato === "attesa") ? `<p class="hint">⏳ In verifica: aspetta che lo controlliamo, può durare fino a un giorno.</p>` : ""}` : "";
-  return `<article class="block invite" id="so-box">
-    <span class="promo-tag">Seguici</span>
-    <h2>Seguici sui social: riempi la barra</h2>
-    <p>Ogni profilo Instagram o TikTok che ci segue vale 1 punto.</p>
-    <div class="so-apri">
-      <a class="btn btn-ghost btn-sm" href="https://www.instagram.com/${esc(S.instagram || "")}/" target="_blank" rel="noopener">📸 Apri Instagram</a>
-      <a class="btn btn-ghost btn-sm" href="https://www.tiktok.com/@${esc(S.tiktok || "")}" target="_blank" rel="noopener">🎵 Apri TikTok</a>
-    </div>
-    ${lista}
-    <form class="form so-form" id="so-form" novalidate>
-      <div class="field"><label for="so-instagram">📸 Nome utente Instagram</label><input class="input" id="so-instagram" autocomplete="off" autocapitalize="none" placeholder="@iltuonome"></div>
-      <div class="field"><label for="so-tiktok">🎵 Nome utente TikTok</label><input class="input" id="so-tiktok" autocomplete="off" autocapitalize="none" placeholder="@iltuonome"></div>
-      <p class="hint">Lascia vuoto quello che non usi. Puoi aggiungere anche altri profili.</p>
-      <p class="error" id="so-err" hidden></p>
-      <button class="btn btn-gold btn-block" type="submit" id="so-go">Ho seguito: aggiungi</button>
-    </form>
-    <p class="hint">Controlliamo noi che ci segui: il punto arriva appena è verificato, di solito entro un giorno.</p>
-  </article>`;
-}
-function bindSocial(area) {
-  area.querySelectorAll("[data-togli]").forEach((b) => b.addEventListener("click", async () => {
-    b.disabled = true;
-    try { drawInvite(area, await api("/promo/social", { idToken: await backend.token(), rimuovi: b.dataset.togli })); }
-    catch (ex) { toast(ex.message); b.disabled = false; }
-  }));
-  const f = $("#so-form"); if (!f) return;
-  f.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const err = $("#so-err"), btn = $("#so-go"); err.hidden = true;
-    const pul = (id) => ($(id) ? $(id).value : "").trim().replace(/^@+/, "").toLowerCase();
-    const instagram = pul("#so-instagram"), tiktok = pul("#so-tiktok");
-    const ok = (u) => !u || /^[a-z0-9._]{2,30}$/.test(u);
-    if ((!instagram && !tiktok) || !ok(instagram) || !ok(tiktok)) { err.textContent = "Scrivi il tuo nome utente, per esempio @mario.rossi"; err.hidden = false; return; }
-    btn.disabled = true;
-    try {
-      drawInvite(area, await api("/promo/social", { idToken: await backend.token(), instagram, tiktok, nome: (user.nome || "").split(" ")[0] }));
-      toast("Inviato! Lo controlliamo entro un giorno.");
-    } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
-  });
-}
-
 function drawInvite(area, me, nuovo) {
-  if (!me.iscritto) {
-    area.innerHTML = socialBox(me) + `<article class="block">
-      <h2>I premi</h2>
-      <ol class="steps-path">${me.livelli.map((t, i) => `<li><span>${t} punti</span> <span>${esc(premioDi(i + 1))}</span></li>`).join("")}</ol>
-      ${regoleCoupon()}
-    </article>`;
-    bindSocial(area);
-    return;
-  }
-  const pct = Math.round((me.progresso / me.target) * 100);
-  const link = linkInvito(me.codice);
-  const liv = me.livello, tot = me.livelli.length;
-  area.innerHTML = socialBox(me) + `<article class="block invite">
-      <span class="promo-tag">La tua barra</span>
-      <h2>Il tuo codice <span class="inv-code">${esc(me.codice)}</span></h2>
-      <div class="inv-link"><input class="input" id="inv-link" readonly value="${esc(link)}"><button class="btn btn-ghost btn-sm" id="inv-copy" type="button">Copia</button></div>
-      ${navigator.share ? `<button class="btn btn-block" id="inv-share" type="button">Condividi il tuo link</button>` : ""}
-      <div class="lvl-head"><span>Livello ${Math.min(liv, tot)}${liv > tot ? "+" : ""} di ${tot}</span><span class="lvl-num">${me.progresso}/${me.target}</span></div>
-      <div class="bar${me.pronto ? " full" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="${me.target}" aria-valuenow="${me.progresso}"><span style="--w:${pct}%"></span></div>
-      <p class="hint">${me.pronto ? "Barra piena! Richiedi il tuo premio." : `Ancora <b>${me.target - me.progresso}</b> ${me.target - me.progresso === 1 ? "punto" : "punti"} per sbloccare: <b>${esc(premioDi(liv))}</b>`}</p>
-      ${me.attesa ? `<p class="hint">⏳ ${me.attesa} ${me.attesa === 1 ? "amico in attesa" : "amici in attesa"} di conferma dal ristorante</p>` : ""}
-      ${me.pronto ? `<button class="btn btn-gold btn-block fx-pulse" id="inv-claim" type="button">🎁 Richiedi premio</button>` : ""}
-      <ol class="steps-path">${me.livelli.map((t, i) => `<li class="${i < liv - 1 ? "done" : i === liv - 1 ? "now" : ""}">${t}</li>`).join("")}</ol>
-    </article>
-    <article class="block">
+  const coupon = (me && me.coupon) || [], pronto = !!(me && me.pronto);
+  area.hidden = !pronto && !coupon.some((c) => c.stato !== "usato"); if (area.hidden) { area.innerHTML = ""; return; }
+  area.innerHTML = `<article class="block">
       <h2>I tuoi coupon</h2>
-      ${me.coupon.length ? `<div class="coupons">${me.coupon.map((c) => `<div class="coupon c-${esc(c.tipo || "omaggio")} ${c.stato === "usato" ? "used" : ""} ${[].concat(nuovo || []).includes(c.codice) ? "fx-stamp" : ""}">
+      <p class="muted">Valgono ancora: mostrali alla cassa.</p>
+      ${pronto ? `<p><span>Hai un premio da ritirare:</span> <b>${esc(premioDi(me.livello))}</b></p><button class="btn btn-gold btn-block" id="inv-claim" type="button">🎁 Richiedi premio</button>` : ""}
+      ${coupon.length ? `<div class="coupons">${coupon.map((c) => `<div class="coupon c-${esc(c.tipo || "omaggio")} ${c.stato === "usato" ? "used" : ""} ${[].concat(nuovo || []).includes(c.codice) ? "fx-stamp" : ""}">
           <span class="c-tipo">${c.tipo === "cena" ? "🍣 Buono cena gratis" : c.tipo === "sconto" ? "％ Buono sconto" : "🎁 Omaggio"}</span>
           <span class="c-code">${esc(c.codice)}</span>
           <span class="c-info">Livello ${c.livello} · ${esc(premioCoupon(c))}</span>
           <span class="c-uno">Vale per 1 persona${condizioneCoupon(c) ? ` · ${esc(condizioneCoupon(c))}` : ""}</span>
           <span class="c-giorni">Solo dal lunedì al giovedì, festivi esclusi</span>
           <span class="c-state">${c.stato === "usato" ? "Usato ✅" : "Valido · mostralo alla cassa"}</span>
-        </div>`).join("")}</div>` : `<p class="muted">Ancora nessuno. Riempi la barra per il primo coupon.</p>`}
-    </article>
-    <article class="block">
-      <h2>Come funziona</h2>
-      <ol class="how">
-        <li>Ci segui su Instagram e TikTok: 1 punto ciascuno, dopo la nostra verifica.</li>
-        <li>Manda il tuo link agli amici: ogni amico che ci segue vale 1 punto.</li>
-        <li>Loro ci seguono su TikTok e Instagram e scrivono il loro username.</li>
-        <li>Il ristorante controlla e conferma: ogni amico conta una volta sola.</li>
-        <li>Quando completi un livello, gli amici di quel livello non contano più: la barra riparte da zero.</li>
-        <li>Ogni premio vale per una sola persona: una bibita, un dolce, uno sconto sul conto di una persona, una cena per una persona.</li>
-        <li>Barra piena: tocca «Richiedi premio» e mostra il codice alla cassa.</li>
-      </ol>
+        </div>`).join("")}</div>` : ""}
       ${regoleCoupon()}
     </article>`;
-  bindSocial(area);
-  $("#inv-copy").onclick = async () => {
-    try { await navigator.clipboard.writeText(link); toast("Link copiato."); }
-    catch { const i = $("#inv-link"); i.select(); toast("Tieni premuto sul link per copiarlo."); }
-  };
-  if ($("#inv-share")) $("#inv-share").onclick = () => navigator.share({ title: "Yugo Sestri Levante", text: "Seguimi su Yugo e aiutami a vincere un premio! 🍣", url: link }).catch(() => {});
   if ($("#inv-claim")) $("#inv-claim").onclick = async (e) => {
     e.target.disabled = true; e.target.textContent = "Genero il coupon…";
     try {
@@ -582,66 +482,10 @@ function drawInvite(area, me, nuovo) {
 
 /* Pagina per l'amico invitato: /invito/CODICE */
 const INVITO = (new URLSearchParams(location.search).get("invito") || (location.hash.match(/^#invito-([A-Za-z0-9]+)$/) || [])[1] || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-async function renderLanding(code) {
-  const area = $("#invito-area");
-  area.innerHTML = `<p class="muted">Caricamento…</p>`;
-  let info;
-  try { info = await api("/promo/invito", { codice: code }); }
-  catch (e) {
-    area.innerHTML = `<div class="view-head"><h1>Invito non valido</h1><p class="muted">${esc(e.message)} Controlla il link che ti hanno mandato.</p></div>
-      <a href="#home" data-go="home" class="btn">Scopri Yugo</a>`;
-    return;
-  }
-  const S = R.social || {};
-  const fatti = store.get("yugo-seguito", {});
-  let piattaforma = "instagram";
-  area.innerHTML = `<div class="view-head"><span class="promo-tag">Invito</span><h1>${esc(info.nome)} ti invita da Yugo</h1>
-      <p class="muted">Seguici su TikTok e Instagram, poi scrivi il tuo username: aiuti ${esc(info.nome)} a vincere un premio.</p></div>
-    <div class="card">
-      <span class="label">1 · Seguici</span>
-      <div class="social">
-        <a class="social-btn follow" data-follow="tiktok" href="https://www.tiktok.com/@${esc(S.tiktok || "")}" target="_blank" rel="noopener">${ICONS.tiktok}<span><b>Segui su TikTok</b><small>@${esc(S.tiktok || "")}</small></span><i class="tick" aria-hidden="true">✓</i></a>
-        <a class="social-btn follow" data-follow="instagram" href="https://www.instagram.com/${esc(S.instagram || "")}/" target="_blank" rel="noopener">${ICONS.instagram}<span><b>Segui su Instagram</b><small>@${esc(S.instagram || "")}</small></span><i class="tick" aria-hidden="true">✓</i></a>
-      </div>
-      <form class="form" id="inv-form" novalidate>
-        <span class="label">2 · Scrivi il tuo username</span>
-        <div class="tabs2" role="radiogroup" aria-label="App">
-          <button type="button" role="radio" data-p="instagram" aria-selected="true">Instagram</button>
-          <button type="button" role="radio" data-p="tiktok" aria-selected="false">TikTok</button>
-        </div>
-        <div class="field"><label for="inv-user">Username</label>
-          <input class="input" id="inv-user" placeholder="@giulia_23" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false"></div>
-        <p class="error" id="inv-err" hidden></p>
-        <button class="btn btn-gold btn-block" id="inv-send" type="submit">Invia</button>
-        <p class="hint" id="inv-hint"></p>
-      </form>
-    </div>`;
-  const aggiorna = () => {
-    $$("[data-follow]").forEach((a) => a.classList.toggle("done", !!fatti[a.dataset.follow]));
-    const ok = fatti.tiktok && fatti.instagram;
-    $("#inv-send").disabled = !ok;
-    $("#inv-hint").textContent = ok ? "" : "Prima tocca i due pulsanti «Segui» qui sopra.";
-  };
-  $$("[data-follow]").forEach((a) => a.addEventListener("click", () => { fatti[a.dataset.follow] = true; store.set("yugo-seguito", fatti); setTimeout(aggiorna, 400); }));
-  $$("#inv-form [data-p]").forEach((b) => b.onclick = () => { piattaforma = b.dataset.p; $$("#inv-form [data-p]").forEach((x) => x.setAttribute("aria-selected", String(x === b))); });
-  aggiorna();
-  $("#inv-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const err = $("#inv-err"), btn = $("#inv-send"); err.hidden = true;
-    const username = $("#inv-user").value.trim().replace(/^@+/, "");
-    if (!username) { err.textContent = "Scrivi il tuo username."; err.hidden = false; return; }
-    btn.disabled = true; btn.textContent = "Invio…";
-    try {
-      await api("/promo/follow", { codice: code, username, piattaforma });
-      area.innerHTML = `<div class="ticket fx-stamp"><div class="ticket-top">
-          <span class="ok">Inviato</span><h2>Grazie @${esc(username.toLowerCase())}!</h2>
-          <p class="muted">Il ristorante controlla tra poco che ci segui: quando conferma, il punto va a ${esc(info.nome)}.</p></div></div>
-        <div class="row-actions" style="margin-top:14px">
-          <a class="btn" href="#prenota" data-go="prenota">Prenota un tavolo</a>
-          <a class="btn btn-ghost" href="#promo" data-go="promo">Invita anche tu i tuoi amici</a>
-        </div>`;
-    } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; btn.textContent = "Invia"; }
-  });
+function renderLanding() {   // chi apre un vecchio link di invito trova la carta fedeltà
+  $("#invito-area").innerHTML = `<div class="view-head"><h1>Gli inviti sono finiti</h1><p class="muted">Adesso premiamo chi ordina.</p></div>
+    ${REG ? `<article class="block">${cartaHTML(CARTA)}<p class="piccolo">Ogni ordine dal sito da almeno ${REG.minimo} € vale un timbro. Con ${REG.bibitaA} timbri ti offriamo una bibita, con ${REG.timbri} hai ${REG.sconto} € di sconto.</p></article>` : ""}
+    <a href="#ordina" data-go="ordina" class="btn btn-gold btn-block" style="margin-top:18px">Ordina adesso</a>`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -674,10 +518,10 @@ function go(view, push = true) {
   if (view === "prenota") renderBooking(true);
   if (view === "account") renderAccount();
   if (view === "account" || view === "promo") renderInvite();
-  if (view === "home") { requestAnimationFrame(drawWaves); disegnaTracker(); }
+  if (view === "home") { requestAnimationFrame(drawWaves); disegnaTracker(); disegnaCarta(); caricaCarta(); }
   vistaOra = daCasa ? "ordina" : view;
   if (typeof aggiornaBarra === "function") aggiornaBarra();
-  if (allaPromo) setTimeout(() => $("#invite-area")?.scrollIntoView({ behavior: "smooth", block: "start" }), 400);
+  if (allaPromo) setTimeout(() => ($("#acc-carta") || $("#invite-area"))?.scrollIntoView({ behavior: "smooth", block: "center" }), 400);
   if (push) { try { history.replaceState(history.state, "", (view === "invito" ? location.search : location.pathname) + "#" + vistaOra); } catch { /* frame senza history */ } }
   window.scrollTo({ top: 0 });
 }
@@ -1222,14 +1066,57 @@ function caricaSconti(forza) {
   return backend.token().then((t) => api("/sconti/me", { idToken: t })).then((d) => { SCONTI = d; scontiQuando = Date.now(); return d; }).catch(() => SCONTI);
 }
 const percSconto = () => (user && SCONTI && SCONTI.attiva && SCONTI.prossimo) || 0;
-const nomeSconto = () => SCONTI && SCONTI.prossimoTipo === "fedelta" ? "Buono fedeltà" : "Sconto primo ordine";
+
+/* Carta fedeltà: 1 timbro per ogni ordine dal sito abbastanza grande. I numeri stanno in config.js → carta, i timbri li tiene il server.
+   Nel telefono resta solo il codice segreto della carta (yugo-carta), così funziona anche senza account. */
+const REG = R.carta || null;
+const BIBITE = (REG && REG.bibite) || ["Coca-Cola", "Fanta", "Sprite", "Estathè", "Acqua naturale", "Acqua frizzante"];
+const VUOTA = { codice: "", timbri: 0, bibite: 0, sconti: 0 };
+let CARTA = { ...VUOTA, ...(store.get("yugo-carta", null) || {}) }, cartaQuando = 0;
+function tieniCarta(c) { if (!c || !c.codice) return; CARTA = { codice: c.codice, timbri: Number(c.timbri) || 0, bibite: Number(c.bibite) || 0, sconti: Number(c.sconti) || 0 }; store.set("yugo-carta", CARTA); }
+async function caricaCarta(forza) {
+  if (!REG || !WORKER || DEMO || (!CARTA.codice && !(user && user.verified)) || (!forza && Date.now() - cartaQuando < 60000)) return CARTA;
+  cartaQuando = Date.now();
+  try {
+    const d = await api("/carta/stato", { carta: CARTA.codice, idToken: user && user.verified && backend ? await backend.token().catch(() => "") : "" });
+    if (d.carta) tieniCarta(d.carta); else if (CARTA.codice) { CARTA = { ...VUOTA }; store.set("yugo-carta", null); }
+  } catch { /* si riprova dopo */ }
+  disegnaCarta(); return CARTA;
+}
+/* Cosa manca al prossimo premio, in una frase */
+function cartaFrase(c) {
+  if (c.sconti > 0) return `🎁 Hai ${REG.sconto} € di sconto sul prossimo ordine da almeno ${REG.scontoMin} €.`;
+  if (c.bibite > 0) return "🥤 Hai una bibita in regalo: la aggiungiamo al prossimo ordine.";
+  const m = (c.timbri < REG.bibitaA ? REG.bibitaA : REG.timbri) - c.timbri, bib = c.timbri < REG.bibitaA;
+  return m === 1 ? (bib ? "Ancora 1 timbro e la bibita la offriamo noi." : `Ancora 1 timbro e hai ${REG.sconto} € di sconto.`)
+    : bib ? `Ancora ${m} timbri e la bibita la offriamo noi.` : `Ancora ${m} timbri e hai ${REG.sconto} € di sconto.`;
+}
+/* nuovo = numero del timbro appena preso (si vede stampare) */
+function cartaHTML(c, nuovo, piena) {
+  const n = piena ? REG.timbri : c.timbri;
+  return `<div class="fed" role="img" aria-label="Carta fedeltà: ${n} timbri su ${REG.timbri}">
+    <div class="fed-su"><b>Carta fedeltà</b><span class="notranslate">${n}/${REG.timbri}</span></div>
+    <ol class="fed-giri" aria-hidden="true">${Array.from({ length: REG.timbri }, (_, i) => { const k = i + 1, preso = k <= n;
+      return `<li class="${preso ? "on" : ""}${k === nuovo ? " ora" : ""}${k === REG.bibitaA || k === REG.timbri ? " pr" : ""}"><i class="notranslate">${preso ? "🍣" : k === REG.bibitaA ? "🥤" : k === REG.timbri ? `−${REG.sconto}€` : k}</i></li>`; }).join("")}</ol>
+  </div>`;
+}
+function disegnaCarta() {
+  if (!REG) return;
+  const mia = !!CARTA.codice, box = $("#home-carta"), acc = $("#acc-carta");
+  const html = `<h2>${mia ? "La tua carta fedeltà" : "Ogni ordine vale un timbro"}</h2>
+    ${cartaHTML(CARTA)}
+    ${mia ? `<p class="fed-dice">${cartaFrase(CARTA)}</p>` : ""}
+    <p class="piccolo">Ogni ordine dal sito da almeno ${REG.minimo} € vale un timbro. Con ${REG.bibitaA} timbri ti offriamo una bibita, con ${REG.timbri} hai ${REG.sconto} € di sconto.${mia ? "" : " Parte da sola al primo ordine e non serve un account."}</p>`;
+  if (box && box.__h !== html) { box.__h = html; box.innerHTML = html; box.hidden = false; }
+  if (acc && acc.__h !== html) { acc.__h = html; acc.innerHTML = html; }
+}
 function apriCarrello() {
   const s = $("#carrello"); s.hidden = false; document.documentElement.classList.add("no-scroll");
   disegnaCarrello();
-  const prima = percSconto();
-  caricaSconti().then(() => {
+  const prima = percSconto(), cPrima = JSON.stringify(CARTA);
+  Promise.all([caricaSconti(), caricaCarta()]).then(() => {
     const a = document.activeElement;
-    if (!s.hidden && percSconto() !== prima && !(a && a.closest && a.closest("#ord-body input, #ord-body textarea, #ord-body select")) && !$("#ord-body .ord-ok")) disegnaCarrello();
+    if (!s.hidden && (percSconto() !== prima || JSON.stringify(CARTA) !== cPrima) && !(a && a.closest && a.closest("#ord-body input, #ord-body textarea, #ord-body select")) && !$("#ord-body .ord-ok")) disegnaCarrello();
   });
 }
 function chiudiCarrello() { $("#carrello").hidden = true; document.documentElement.classList.remove("no-scroll"); }
@@ -1263,7 +1150,7 @@ function faseOrdine(o) {
 }
 /* La scena del viaggio (ristorante → motorino → casa) sta in viaggio.js e si scarica solo se c'è un ordine */
 function montaViaggi(dove, tutto) {
-  dove.querySelectorAll("[data-viaggio]").forEach((h) => import("./viaggio.js?v=88").then((m) => { if (h.isConnected && !h.firstChild) m.viaggio(h, Number(h.dataset.viaggio), tutto, h.dataset.modo); }).catch(() => {}));
+  dove.querySelectorAll("[data-viaggio]").forEach((h) => import("./viaggio.js?v=89").then((m) => { if (h.isConnected && !h.firstChild) m.viaggio(h, Number(h.dataset.viaggio), tutto, h.dataset.modo); }).catch(() => {}));
 }
 /* Riscrive un pezzo di pagina solo se è cambiato davvero: così le animazioni non ripartono ogni minuto */
 function scrivi(el, html, tutto) { if (el.__h === html) return; el.__h = html; el.innerHTML = html; montaViaggi(el, tutto); }
@@ -1313,9 +1200,10 @@ function scontrinoHTML(o, stampa) {
       <div class="sc-info"><span>Cliente</span><span>${esc(o.nome || "")}</span></div>
       <div class="sc-sep"></div>
       ${righe}
+      ${o.regalo ? `<div class="sc-riga"><span class="sc-q">1×</span><span class="sc-nome"><span>Bibita in regalo</span>${o.regalo !== "a scelta" ? ` <small>${esc(o.regalo)}</small>` : ""}</span><span class="sc-pr">0,00</span></div>` : ""}
       <div class="sc-sep"></div>
       <div class="sc-riga sc-som"><span></span><span class="sc-nome">Subtotale (${pezzi} ${pezzi === 1 ? "pezzo" : "pezzi"})</span><span class="sc-pr">${euro(o.sub != null ? o.sub : o.totale)}</span></div>
-      ${o.sconto && o.sconto.meno ? `<div class="sc-riga sc-som sc-sconto"><span></span><span class="sc-nome"><span>${esc(o.sconto.nome)}</span> ${esc(o.sconto.perc)}%</span><span class="sc-pr">−${euro(o.sconto.meno)}</span></div>` : ""}
+      ${o.sconto && o.sconto.meno ? `<div class="sc-riga sc-som sc-sconto"><span></span><span class="sc-nome"><span>${esc(o.sconto.nome)}</span>${o.sconto.perc ? ` ${esc(o.sconto.perc)}%` : ""}</span><span class="sc-pr">−${euro(o.sconto.meno)}</span></div>` : ""}
       ${o.creatore ? `<div class="sc-riga sc-som sc-sconto"><span></span><span class="sc-nome"><span>Codice creatore</span> <span class="notranslate">${esc(o.creatore.codice)}</span></span><span class="sc-pr">−${euro(o.creatore.meno)}</span></div>` : ""}
       ${casa ? `<div class="sc-riga sc-som"><span></span><span class="sc-nome">Consegna</span><span class="sc-pr">${o.consegna == null ? "al rider" : euro(o.consegna)}</span></div>` : ""}
       <div class="sc-totale"><span>TOTALE</span><b>€ ${euro(o.totale)}${casa && o.consegna == null ? " + consegna" : ""}</b></div>
@@ -1432,7 +1320,9 @@ function disegnaCarrello() {
   const costoNoto = !consegna || (distKm && !distTroppo && !distNumNo) || (distForzato && !distTroppo);   // la via deve esistere (nel nostro elenco), con il numero, ed essere entro il massimo
   const zona = null, costo = 0;
   const F = famAtt(), mancano = F ? Math.max(0, F.piatti - pezzi()) : 0;
-  const sub = F ? F.prezzo : subtotale(), perc = percSconto(), meno = perc ? Math.round(sub * perc) / 100 : 0;
+  const sub = F ? F.prezzo : subtotale(), perc = percSconto();
+  const cScont = !!REG && !perc && CARTA.sconti > 0 && sub >= REG.scontoMin, cBib = !!REG && CARTA.bibite > 0;   // premi della carta fedeltà
+  const meno = perc ? Math.round(sub * perc) / 100 : cScont ? Math.min(REG.sconto, sub) : 0;
   const menoCr = d.cr ? Math.min(d.cr.sconto || 0, Math.round((sub - meno) * 100) / 100) : 0;   // codice creatore
   const tot = Math.round((sub - meno - menoCr + costo) * 100) / 100;
   const online = !!PAGA && d.paga !== "dopo";   // come paga: online (carta, PayPal…) oppure quando riceve l'ordine
@@ -1481,7 +1371,8 @@ function disegnaCarrello() {
         : `<div id="o-ore">${[["Pranzo", slots.filter((t) => t < "17:00")], ["Cena", slots.filter((t) => t >= "17:00")]].filter(([, l]) => l.length).map(([n, l]) => `<p class="pick-gr">${n}</p><div class="pick-grid">${l.map((t) => `<button type="button" class="pick" data-t="${t}" aria-pressed="${t === d.ora}">${t}</button>`).join("")}</div>`).join("")}</div>`}</div>
     <div class="field"><label for="o-nome">Nome</label><input class="input" id="o-nome" autocomplete="name" value="${esc(d.nome || (user && user.nome) || "")}"></div>
     <div class="field"><label for="o-tel">Telefono</label><input class="input" id="o-tel" type="tel" inputmode="tel" autocomplete="tel" placeholder="+39 333 123 4567" value="${esc(d.telefono || store.get("yugo-draft", {}).telefono || "")}"></div>
-    ${F && F.bibite ? `<div class="field"><label>Bibite incluse (${F.bibite})</label>${Array.from({ length: F.bibite }, (_, k) => { const sc = (d.bibita || "").split(",").map((x) => x.trim())[k] || "Coca-Cola"; return `<select class="input o-bib" aria-label="Bibita ${k + 1}"${k ? ' style="margin-top:6px"' : ""}>${["Coca-Cola", "Fanta", "Sprite", "Estathè", "Acqua naturale", "Acqua frizzante"].map((x) => `<option${x === sc ? " selected" : ""}>${x}</option>`).join("")}</select>`; }).join("")}</div>` : ""}
+    ${F && F.bibite ? `<div class="field"><label>Bibite incluse (${F.bibite})</label>${Array.from({ length: F.bibite }, (_, k) => { const sc = (d.bibita || "").split(",").map((x) => x.trim())[k] || "Coca-Cola"; return `<select class="input o-bib" aria-label="Bibita ${k + 1}"${k ? ' style="margin-top:6px"' : ""}>${BIBITE.map((x) => `<option${x === sc ? " selected" : ""}>${x}</option>`).join("")}</select>`; }).join("")}</div>` : ""}
+    ${cBib ? `<div class="field fed-bib"><label for="o-regalo">🥤 La tua bibita in regalo</label><select class="input" id="o-regalo">${BIBITE.map((x) => `<option${x === (d.regalo || BIBITE[0]) ? " selected" : ""}>${x}</option>`).join("")}</select></div>` : ""}
     ${!user && promoOnline() ? `<p class="ord-risparmio">🎉 Primo ordine dal sito? Hai il 10% di sconto: lo calcoliamo quando invii.</p>` : ""}
     <div class="field"><label for="o-note">Note (facoltativo)</label><textarea class="input" id="o-note" placeholder="Allergie, menu Family, bacchette…">${esc(d.note || "")}</textarea></div>
     <div class="field"><label for="o-cod">Codice creatore (facoltativo)</label>
@@ -1491,10 +1382,13 @@ function disegnaCarrello() {
     <div class="ord-sum">
       <div><span>${F ? esc(F.nome) : "Piatti"}</span><span>€ ${euro(sub)}</span></div>
       ${d.cr ? `<div class="ord-sconto"><span>🤝 <span>Codice creatore</span> <span class="notranslate">${esc(d.cr.codice)}</span></span><span>− € ${euro(menoCr)}</span></div>` : ""}
-      ${perc ? `<div class="ord-sconto"><span>🎉 ${nomeSconto()} ${perc}%</span><span>− € ${euro(meno)}</span></div>` : ""}
+      ${perc ? `<div class="ord-sconto"><span>🎉 Sconto primo ordine ${perc}%</span><span>− € ${euro(meno)}</span></div>` : ""}
+      ${cScont ? `<div class="ord-sconto"><span>🎉 <span>Carta fedeltà</span></span><span>− € ${euro(meno)}</span></div>` : ""}
       ${consegna ? `<div><span>Consegna</span><span>al rider (€ 1–5)</span></div>` : ""}
       <div class="cs-total"><span>Totale</span><b>€ ${euro(tot)}${consegna ? " + consegna" : ""}</b></div>
     </div>
+    ${REG ? `<p class="fed-riga">${CARTA.sconti > 0 && !cScont && !perc ? `🎁 Hai ${REG.sconto} € di sconto: aggiungi € ${euro(REG.scontoMin - sub)} di piatti per usarlo.`
+      : sub < REG.minimo ? `🍣 Aggiungi € ${euro(REG.minimo - sub)} di piatti e prendi un timbro.` : `🍣 Con questo ordine prendi un timbro: sei a ${CARTA.timbri + 1} su ${REG.timbri}.`}</p>` : ""}
     ${PAGA ? `<div class="field"><span class="label">Come vuoi pagare?</span>
       <div class="tabs2" role="tablist" aria-label="Come vuoi pagare?">
         <button role="tab" type="button" data-paga="online" aria-selected="${online}">💳 Adesso, online</button>
@@ -1521,6 +1415,7 @@ function disegnaCarrello() {
     d.nome = $("#o-nome").value; d.telefono = $("#o-tel").value; d.note = $("#o-note").value;
     if (document.querySelector(".o-bib")) d.bibita = [...document.querySelectorAll(".o-bib")].map((x) => x.value).join(", ");
     if ($("#o-cod") && !d.cr) d.codice = $("#o-cod").value;
+    if ($("#o-regalo")) d.regalo = $("#o-regalo").value;
     store.set("yugo-ordine-dati", { ...d, note: "", cr: null, codice: "" });
   };
   body.querySelectorAll("[data-modo-ord]").forEach((b) => b.onclick = () => { leggi(); d.modo = b.dataset.modoOrd; disegnaCarrello(); });
@@ -1640,7 +1535,7 @@ function disegnaCarrello() {
       const ordine = { modo: d.modo, zona: "", indirizzo: consegna ? indirizzoPieno : "", ora: d.ora, data: d.data,
         ...(consegna && d.dist && d.dist.km != null && d.dist.ind === d.indirizzo.trim() ? { km: d.dist.km, trovato: d.dist.dove } : {}),
         ...(consegna && d.dist && d.dist.paese && d.dist.ind === d.indirizzo.trim() ? { paese: d.dist.paese } : {}),
-        nome: d.nome, telefono: d.telefono, ...(d.cr ? { codice: d.cr.codice } : {}),
+        nome: d.nome, telefono: d.telefono, ...(d.cr ? { codice: d.cr.codice } : {}), ...(REG && CARTA.codice ? { carta: CARTA.codice } : {}), ...(cBib ? { bibita: d.regalo || BIBITE[0] } : {}),
         note: (consegna && distForzato ? (distQui.numeroNo ? "⚠️ NUMERO CIVICO NON TROVATO nello stradario: verificare con il cliente. " : "⚠️ VIA NON TROVATA nello stradario: verificare con il cliente. ") : "") + (F && F.bibite ? `Bibite: ${(d.bibita || "").trim() || "Coca-Cola"}. ` : "") + d.note,
         righe: (F ? [{ n: null, nome: F.nome, prezzo: F.prezzo, q: 1 }] : []).concat(righeCarrello().map(({ n, nome, prezzo, q }) => ({ n, nome, prezzo: F ? 0 : prezzo, q }))) };
       const res = DEMO ? { ok: true, numero: Math.floor(Math.random() * 90) + 10 } : await api("/ordine", { idToken: user && backend ? await backend.token().catch(() => "") : "", lang: (window.YUGO_I18N && window.YUGO_I18N.lang) || "it", ...ordine, ...(online ? { paga: "online", totale: tot } : {}) });
@@ -1653,18 +1548,28 @@ function disegnaCarrello() {
     } catch (ex) { fail(ex.message); btn.disabled = false; btn.textContent = testoInvia; }
   };
 }
+/* Dopo l'ordine: il timbro nuovo si stampa sulla carta */
+function cartaFatto(c) {
+  if (!REG || !c) return "";
+  if (!c.timbro) return "";
+  if (!c.carta) return `<p class="ord-risparmio">🍣 Hai preso un timbro sulla carta fedeltà.</p>`;
+  const piena = !!c.nuovoSconto;
+  return `<div class="fed-fatto">${cartaHTML(c.carta, piena ? REG.timbri : c.carta.timbri, piena)}<p class="fed-dice">${piena ? `🎉 Carta completa! Hai ${REG.sconto} € di sconto sul prossimo ordine da almeno ${REG.scontoMin} €.`
+    : c.nuovaBibita ? "🥤 Bibita in regalo sbloccata: la aggiungiamo al prossimo ordine." : cartaFrase({ ...c.carta, sconti: 0, bibite: 0 })}</p></div>`;
+}
 /* Ordine arrivato al ristorante: svuota il carrello, salva il riepilogo e mostra il grazie */
 function ordineFatto(res, o) {
   const F = FORMULE.find((f) => o.righe.some((r) => r.n == null && r.nome === f.nome)), consegna = o.modo === "consegna", d = ordDati;
   carrello = {}; salvaCarrello(); aggiornaBarra(); ridisegnaQta(); d.cr = null; d.codice = "";
   SCONTI = null; caricaSconti(true);
+  if (res.carta && res.carta.carta) { tieniCarta(res.carta.carta); disegnaCarta(); }
   if (F) { FAM = null; store.set("yugo-family", null); disegnaFamily(); menuReset(); }
   const primo = String(o.nome || "").trim().split(" ")[0];
   const traccia = { numero: res.numero, telefono: o.telefono, data: o.data || isoDate(new Date()), ora: o.ora, modo: o.modo, nome: primo, creato: Date.now(),
     cosa: o.righe.map((r) => `${r.q}× ${r.nome}`).slice(0, 6), totale: res.totale != null ? res.totale : o.sub,
     // per lo scontrino
     righe: o.righe, famiglia: F ? F.nome : "", sub: o.sub, consegna: consegna ? null : 0, zona: "", indirizzo: consegna ? o.indirizzo : "",
-    sconto: res.sconto ? { nome: res.sconto.tipo === "fedelta" ? "Buono fedeltà" : "Sconto primo ordine", perc: res.sconto.perc, meno: res.sconto.meno } : null, note: o.note || "",
+    sconto: res.sconto ? { nome: res.sconto.tipo === "carta" ? "Carta fedeltà" : "Sconto primo ordine", perc: res.sconto.perc, meno: res.sconto.meno } : null, regalo: (res.carta && res.carta.bibita) || "", note: o.note || "",
     creatore: res.creatore && res.creatore.meno ? res.creatore : null, pagato: res.pagato || 0 };
   store.set("yugo-ultimo-ordine", traccia);
   if (pushOk() && Notification.permission === "granted") attivaNotifiche(false).catch(() => {});   // già permesse: le colleghiamo anche a questo ordine
@@ -1675,8 +1580,8 @@ function ordineFatto(res, o) {
     ${scontrinoHTML(traccia, true)}
     <p class="muted">Se c'è un problema ti chiamiamo al ${esc(o.telefono)}.</p>
     <p class="hint">Puoi seguire l'ordine anche dalla home.</p>
-    ${res.sconto ? `<p class="ord-risparmio">🎉 Sconto del ${res.sconto.perc}% applicato: hai risparmiato € ${euro(res.sconto.meno)}.</p>` : ""}
-    ${res.nuovoBuono ? `<p class="ord-risparmio">🎁 Hai raggiunto ${res.servono} ordini: al prossimo ordine dal sito hai il ${res.nuovoBuono}% di sconto!</p>` : ""}
+    ${res.sconto ? `<p class="ord-risparmio">${res.sconto.perc ? `🎉 Sconto del ${res.sconto.perc}% applicato: hai risparmiato € ${euro(res.sconto.meno)}.` : `🎉 Carta fedeltà: hai risparmiato € ${euro(res.sconto.meno)}.`}</p>` : ""}
+    ${cartaFatto(res.carta)}
     <p class="hint">Per modifiche chiama il ${esc(R.telefono || "")}.</p>
     ${bottoneNotifiche()}
     ${vogliaRiquadro()}
@@ -2156,6 +2061,7 @@ function renderAccount() {
         <div id="my-ord-box" hidden><h3 class="acc-sub">🛵 Ordini</h3><div id="my-ord" class="blist"></div></div>
       </article>
       <article class="block sconti-box" id="sconti-box" hidden></article>
+      ${REG ? `<article class="block" id="acc-carta"></article>` : ""}
       <div id="inv-slot"></div>
       ${installBlock()}
       <article class="block acc-altro">
@@ -2170,7 +2076,7 @@ function renderAccount() {
   if (inv) $("#inv-slot").replaceWith(inv);
   $("#btn-logout").onclick = async () => { await backend.logout(); lastBooking = null; toast("Sei uscito."); };
   if (!user.verified) verifyBox($("#acc-verify"));
-  disegnaNotifiche(); disegnaVoglia();
+  disegnaNotifiche(); disegnaVoglia(); disegnaCarta(); caricaCarta(true);
   caricaSconti(true).then(disegnaSconti);
   const dalRist = WORKER && !DEMO ? backend.token().then((t) => api("/miei", { idToken: t })).catch(() => ({ prenot: [], ordini: [] })) : Promise.resolve({ prenot: [], ordini: [] });
   dalRist.then((d) => disegnaOrdini(d.ordini || []));
@@ -2220,17 +2126,11 @@ function renderAccount() {
 
 function disegnaSconti(d) {
   const box = $("#sconti-box"); if (!box) return;
-  const f = d && d.fedelta;
-  if (!d || (!d.attiva && !f)) { box.hidden = true; return; }
+  if (!d || !d.attiva) { box.hidden = true; return; }
   const b = d.benvenuto, valido = b && b.stato === "valido";
-  const pieni = f ? Math.min(f.ordini, f.servono) : 0;
-  box.hidden = false;
+  box.hidden = !d.online && !valido; if (box.hidden) return;
   box.innerHTML = `<span class="promo-tag">Promo</span><h2>I tuoi sconti</h2>
     ${d.online ? `<p>🛵 Primo ordine da casa: ${d.online}% di sconto, si applica da solo.</p>` : ""}
-    ${f ? (f.buono === "valido" ? `<div class="coupon c-benvenuto"><span class="c-tipo">🎁 Buono fedeltà ${f.perc}%</span><span class="c-info">Hai un buono del ${f.perc}%: si applica da solo al prossimo ordine dal sito.</span></div>`
-      : f.buono === "usato" ? `<p>✅ Buono fedeltà del ${f.perc}% già usato.</p>`
-      : `<p>⭐ Carta fedeltà: ${pieni} di ${f.servono} ordini dal sito.</p><div class="fed-timbri" aria-hidden="true">${Array.from({ length: f.servono }, (_, i) => `<span class="${i < pieni ? "on" : ""}">🍣</span>`).join("")}</div>
-        <p class="hint">Dopo ${f.servono} ordini ricevi un buono del ${f.perc}% che si applica da solo all'ordine successivo.</p>`) : ""}
     ${valido ? `<div class="coupon c-benvenuto"><span class="c-tipo">🎉 Sconto di benvenuto ${d.percBenvenuto}%</span><span class="c-code" translate="no">${esc(b.codice)}</span>
       <span class="c-info">Mostra questo codice alla cassa: vale solo al ristorante.</span></div>` : ""}`;
 }
@@ -2304,8 +2204,9 @@ function renderAuth(area) {
       </form>
     </div>
     <div id="voglia-box" style="margin-top:14px" hidden></div>
+    ${REG && CARTA.codice ? `<article class="block" id="acc-carta" style="margin-top:34px"></article>` : ""}
     <div style="margin-top:14px">${installBlock()}</div>`;
-  disegnaVoglia();
+  disegnaVoglia(); disegnaCarta(); caricaCarta();
   $("#t-reg").onclick = () => { authMode = "register"; renderAccount(); };
   $("#t-log").onclick = () => { authMode = "login"; renderAccount(); };
   const showErr = (m) => { const e = $("#a-err"); e.className = "error"; e.textContent = m; e.hidden = false; };
@@ -2380,7 +2281,7 @@ async function start() {
   }
   requestAnimationFrame(drawWaves);
   const initial = (location.hash || "").replace("#", "");
-  if (INVITO) { go("invito", false); renderLanding(INVITO); }
+  if (INVITO) { go("invito", false); renderLanding(); }
   else go((VIEWS.includes(initial) || initial === "ordina") && initial !== "invito" ? initial : "home", false);
   avvisoIndirizzo();
   controllaPagamento().catch(() => {});
@@ -2551,10 +2452,10 @@ function natanRisposta(k) {
     case "offerte": {
       const l = promoAttive();
       return { t: l.length ? `<p>Ecco le offerte di adesso:</p>${lista(l.map((p) => `<b>${esc(p.titolo)}</b>${p.descrizione ? ` – ${esc(p.descrizione)}` : ""}${p.sconto ? ` (${esc(p.sconto)})` : ""}${p.al ? ` · fino al ${esc(p.al.split("-").reverse().join("/"))}` : ""}`))}`
-        : `<p>In questo momento non ci sono offerte attive. Seguici su Instagram e TikTok per sapere le prossime!</p>`,
-        b: [["invita", "Regalo per chi ci segue"], ...altre] };
+        : `<p>In questo momento non ci sono offerte attive. Però ogni ordine dal sito vale un timbro della carta fedeltà.</p>`,
+        b: [["carta", "Carta fedeltà"], ...altre] };
     }
-    case "invita": return { t: `<p>Seguici su Instagram e TikTok e scrivi i tuoi nomi utente in Account: ogni social vale 1 punto nella barra. Poi invita gli amici per arrivare ai premi più grandi!</p>`, b: [["vai-promo", "Ricevi il regalo"], ...altre] };
+    case "carta": return { t: REG ? `<p>Ogni ordine dal sito da almeno ${REG.minimo} € vale un timbro. Con ${REG.bibitaA} timbri ti offriamo una bibita, con ${REG.timbri} hai ${REG.sconto} € di sconto.</p><p class="natan-pic">Parte da sola al primo ordine e non serve un account.</p>` : `<p>In questo momento non ci sono offerte attive.</p>`, b: [["vai-ordina", "Ordina adesso"], ...altre] };
     case "consegna": {
       if (!ORD) return { t: `<p>Per asporto e consegna chiamaci:</p><p>${tel()}</p>`, b: altre };
       const r = [];

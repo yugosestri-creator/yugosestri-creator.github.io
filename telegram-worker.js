@@ -4,7 +4,7 @@
 
    Fa tre cose:
    1. Manda nel gruppo Telegram prenotazioni, annullamenti e ordini da casa (italiano + cinese).
-   2. Gestisce il programma "Invita amici": iscrizioni, follower, barre, coupon.
+   2. Tiene la carta fedeltà (timbri e premi) e i vecchi coupon di "Invita amici", chiuso il 23/12/2026.
    3. Riceve i comandi del bot: /ok /no /usato /coupon /classifica
 
    Su Cloudflare servono solo due cose:
@@ -150,7 +150,11 @@ const SCHEMA = [
   `UPDATE eventi SET dal = '2026-11-11', al = '2026-11-22' WHERE nome IN ('Primo ordine dal sito: 10% di sconto', 'Carta fedeltà: 20% dopo 5 ordini') AND dal = '2026-11-06'`,
   // 8/11: bibita dall'11 al 22 novembre, in 2 una bibita, in 5 o più bibita/birra/vino
   `UPDATE eventi SET descrizione = 'Seguici su Instagram (@yugosushisestri) o TikTok (@yugo.sestri) e mostralo alla cassa: in 2 persone una bibita in omaggio; in 5 o più persone una bibita, una birra o un vino (birra e vino solo ai maggiorenni, 18+). Prezzi invariati.' WHERE nome = 'Bibita offerta a chi ci segue' AND descrizione LIKE '%in 3 o più%'`,
-  // carta fedeltà: quanti ordini ha fatto dal sito e se ha il buono (no / valido / usato)
+  // Carta fedeltà (dal 23/12/2026). chiave = account oppure "tel:numero"; codice = segreto che sta nel telefono del cliente; timbri = quelli del giro in corso; bibite e sconti = premi da usare
+  `CREATE TABLE IF NOT EXISTS carta (chiave TEXT PRIMARY KEY, codice TEXT NOT NULL, nome TEXT, timbri INTEGER NOT NULL DEFAULT 0, bibite INTEGER NOT NULL DEFAULT 0, sconti INTEGER NOT NULL DEFAULT 0,
+     totale INTEGER NOT NULL DEFAULT 0, creato TEXT NOT NULL, aggiornato TEXT NOT NULL)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS carta_codice ON carta (codice)`,
+  // vecchia carta di novembre: quanti ordini ha fatto dal sito e se ha il buono (no / valido / usato)
   `CREATE TABLE IF NOT EXISTS fedelta (uid TEXT PRIMARY KEY, ordini INTEGER NOT NULL DEFAULT 0, buono TEXT NOT NULL DEFAULT 'no', aggiornato TEXT)`,
   `DELETE FROM fedelta WHERE aggiornato < '2026-11-10T23:00:00Z'`,
   // ordini e prenotazioni senza account: per evitare abusi contiamo le richieste di ogni connessione
@@ -174,6 +178,7 @@ const NUOVE_COLONNE = ["ALTER TABLE storico ADD COLUMN pers_pranzo INTEGER DEFAU
   "ALTER TABLE collab_uso ADD COLUMN ordine INTEGER", "ALTER TABLE collab_uso ADD COLUMN contato INTEGER NOT NULL DEFAULT 1",
   "ALTER TABLE ordini ADD COLUMN creatore TEXT",
   "ALTER TABLE ordini ADD COLUMN pagato REAL", "ALTER TABLE ordini ADD COLUMN pi TEXT", "ALTER TABLE ordini ADD COLUMN rimborso TEXT",
+  "ALTER TABLE ordini ADD COLUMN carta TEXT",
   "ALTER TABLE storico ADD COLUMN online REAL DEFAULT 0", "ALTER TABLE storico ADD COLUMN rimb REAL DEFAULT 0", "ALTER TABLE storico ADD COLUMN rimb_n INTEGER DEFAULT 0"];
 let schemaPronto = false;
 async function init(env) {
@@ -424,12 +429,92 @@ const PROMO_SCONTI = { dal: "2026-11-11", al: "2026-11-22", benvenuto: 20, primo
 /* Decisione del capo (5/11, aggiornata 6/11): bibita offerta a chi ci segue sui social, 10% solo sul PRIMO ordine dal sito.
    Il buono di benvenuto 20% (solo al ristorante) è pronto ma spento: metti true per attivarlo più avanti. */
 const BENVENUTO_ATTIVO = false;
-/* Carta fedeltà (decisione del capo 5/11): dopo 5 ordini dal sito, un buono del 20% sul prossimo ordine dal sito (uno solo).
-   Non si somma al 10%: quando c'è il buono vale il 20%. */
-const FEDELTA = { ordini: 5, perc: 20 };
-async function fedeltaDi(env, uid) {
-  return (await env.DB.prepare(`SELECT ordini, buono FROM fedelta WHERE uid = ?`).bind(uid).first()) || { ordini: 0, buono: "no" };
+/* ---------------- Carta fedeltà (dal 23/12/2026) ----------------
+   Prende il posto dei regali a chi ci segue: la legge 34/2026 non permette premi in cambio di like e follow, premiare chi ordina sì.
+   I numeri stanno in config.js → carta. Ogni ordine dal sito con almeno 20 € di piatti = 1 timbro; 3 timbri = una bibita nell'ordine dopo;
+   6 timbri = 10 € in meno su un ordine da almeno 30 €, poi si ricomincia. I premi si applicano da soli.
+   Di chi è la carta: del telefono (codice segreto salvato nel sito), dell'account oppure del numero scritto nell'ordine.
+   Chi scrive il numero di un altro fa prendere il timbro a lui, ma non vede e non usa i suoi premi. */
+const CARTA = RIST.carta || null;
+const primoNome = (s) => String(s || "").trim().split(/\s+/)[0].normalize("NFD").replace(/[^A-Za-z]/g, "").toLowerCase();
+const cartaChiave = (codice) => (/^[a-f0-9]{48}$/.test(String(codice || "")) ? String(codice) : "");
+async function cartaDi(env, u, codice, nome) {   // → { chiave, …, mia } oppure { chiave, nuova } se non c'è ancora
+  const cod = cartaChiave(codice), leggi = (dove, x) => env.DB.prepare(`SELECT * FROM carta WHERE ${dove} = ?`).bind(x).first();
+  const delTelefono = cod ? await leggi("codice", cod) : null;
+  if (!u) return delTelefono ? { ...delTelefono, mia: true } : null;
+  if (u.ospite) {
+    if (delTelefono) return { ...delTelefono, mia: true };
+    const c = await leggi("chiave", u.uid);
+    return c ? { ...c, mia: false, nomeOk: !!c.nome && c.nome === primoNome(nome) } : { chiave: u.uid, nuova: true, mia: true, timbri: 0, bibite: 0, sconti: 0 };
+  }
+  // con l'account: i timbri presi prima da ospite su questo telefono passano nella carta dell'account
+  let c = await leggi("chiave", u.uid);
+  if (delTelefono && delTelefono.chiave !== u.uid && delTelefono.chiave.startsWith("tel:")) {
+    const via = await env.DB.prepare("DELETE FROM carta WHERE chiave = ? AND codice = ?").bind(delTelefono.chiave, cod).run();
+    if (via.meta && via.meta.changes === 1) {
+      if (!c) await env.DB.prepare("INSERT INTO carta (chiave, codice, nome, timbri, bibite, sconti, totale, creato, aggiornato) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(u.uid, cod, delTelefono.nome, delTelefono.timbri, delTelefono.bibite, delTelefono.sconti, delTelefono.totale, delTelefono.creato, adessoISO()).run();
+      else { const t = c.timbri + delTelefono.timbri, giri = Math.floor(t / CARTA.timbri);
+        await env.DB.prepare("UPDATE carta SET timbri = ?, bibite = bibite + ?, sconti = sconti + ?, totale = totale + ?, aggiornato = ? WHERE chiave = ?")
+          .bind(t % CARTA.timbri, delTelefono.bibite, delTelefono.sconti + giri, delTelefono.totale, adessoISO(), u.uid).run(); }
+      c = await leggi("chiave", u.uid);
+    }
+  }
+  return c ? { ...c, mia: true } : { chiave: u.uid, nuova: true, mia: true, timbri: 0, bibite: 0, sconti: 0 };
 }
+/* Quello che può vedere il cliente. Il codice segreto si dà solo a chi ha già dimostrato che la carta è sua */
+const cartaVista = (c) => (c && !c.nuova && c.mia ? { codice: c.codice, timbri: c.timbri, bibite: c.bibite, sconti: c.sconti } : null);
+/* Pagine di pagamento lasciate aperte con dentro un premio di questa carta: si chiudono, così lo stesso premio non vale due volte */
+async function cartaLibera(env, chiave) {
+  const l = (await env.DB.prepare("SELECT id FROM ordini_attesa WHERE stato IN ('attesa', 'pagato') AND creato > ? AND json_extract(dati, '$.carta.chiave') = ? AND (json_extract(dati, '$.carta.usaSconto') = 1 OR json_extract(dati, '$.carta.usaBibita') = 1)")
+    .bind(Date.now() - 864e5, chiave).all()).results || [];
+  let ok = true;
+  for (const r of l) { const e = await lasciaPagamento(env, { id: r.id }).catch(() => null); if (!e || !["scaduto", "pagato"].includes(e.stato)) ok = false; }
+  return { ok, aperte: l.length };
+}
+async function cartaStato(env, body) {
+  await init(env);
+  if (!CARTA) return { ok: true, carta: null };
+  const u = body.idToken ? await utente(env, body.idToken) : null;
+  if (!u && !cartaChiave(body.carta)) return { ok: true, carta: null };
+  return { ok: true, carta: cartaVista(await cartaDi(env, u && u.verificato ? u : null, body.carta)) };
+}
+/* Un ordine è diventato vero: usa i premi e mette il timbro. Restituisce cosa è cambiato, che si salva nell'ordine per poterlo disfare */
+async function cartaTimbra(env, k, numero) {
+  const ora = adessoISO(), fatto = { k: k.chiave };
+  if (k.usaBibita) fatto.ub = 1;
+  if (k.usaSconto) fatto.us = 1;
+  if (k.timbro) {
+    await env.DB.prepare("INSERT INTO carta (chiave, codice, nome, timbri, bibite, sconti, totale, creato, aggiornato) VALUES (?1, ?2, ?3, 0, 0, 0, 0, ?4, ?4) ON CONFLICT(chiave) DO NOTHING").bind(k.chiave, randomToken(), primoNome(k.nome) || null, ora).run();
+    const r = await env.DB.prepare(`UPDATE carta SET bibite = bibite + (timbri + 1 = ${CARTA.bibitaA}), sconti = sconti + (timbri + 1 = ${CARTA.timbri}), timbri = (timbri + 1) % ${CARTA.timbri}, totale = totale + 1, aggiornato = ?2 WHERE chiave = ?1 RETURNING *`).bind(k.chiave, ora).first();
+    fatto.t = 1; if (r.timbri === CARTA.bibitaA) fatto.gb = 1; if (r.timbri === 0) fatto.gs = 1;
+    await env.DB.prepare("UPDATE ordini SET carta = ? WHERE id = ?").bind(JSON.stringify(fatto), numero).run();
+    return { timbro: true, nuovaBibita: !!fatto.gb, nuovoSconto: !!fatto.gs, carta: cartaVista({ ...r, mia: k.mia }) };
+  }
+  if (fatto.ub || fatto.us) await env.DB.prepare("UPDATE ordini SET carta = ? WHERE id = ?").bind(JSON.stringify(fatto), numero).run();
+  const c = await env.DB.prepare("SELECT * FROM carta WHERE chiave = ?").bind(k.chiave).first();
+  return { timbro: false, carta: c ? cartaVista({ ...c, mia: k.mia }) : null };
+}
+/* Si toglie il premio dalla carta prima di salvare l'ordine: se due ordini arrivano insieme, il premio vale una volta sola */
+async function cartaUsa(env, k) {
+  if (!k || (!k.usaBibita && !k.usaSconto)) return true;
+  const r = await env.DB.prepare("UPDATE carta SET bibite = bibite - ?2, sconti = sconti - ?3 WHERE chiave = ?1 AND bibite >= ?2 AND sconti >= ?3").bind(k.chiave, k.usaBibita ? 1 : 0, k.usaSconto ? 1 : 0).run();
+  return !!(r.meta && r.meta.changes === 1);
+}
+const cartaRidai = (env, k) => env.DB.prepare("UPDATE carta SET bibite = bibite + ?2, sconti = sconti + ?3 WHERE chiave = ?1").bind(k.chiave, k.usaBibita ? 1 : 0, k.usaSconto ? 1 : 0).run();
+/* Ordine annullato: i premi usati tornano, il timbro (e il premio che aveva sbloccato, se non è già stato speso) si toglie */
+async function cartaDisfa(env, testo) {
+  let f; try { f = JSON.parse(testo || ""); } catch { return; }
+  if (!f || !f.k || !CARTA) return;
+  const c = await env.DB.prepare("SELECT * FROM carta WHERE chiave = ?").bind(f.k).first(); if (!c) return;
+  let { timbri, bibite, sconti } = c; bibite += f.ub || 0; sconti += f.us || 0;
+  if (f.t) {
+    if (timbri === CARTA.bibitaA && bibite > 0) bibite--;
+    if (timbri > 0) timbri--; else if (sconti > 0) { sconti--; timbri = CARTA.timbri - 1; }
+  }
+  await env.DB.prepare("UPDATE carta SET timbri = ?, bibite = ?, sconti = ?, totale = MAX(0, totale - ?), aggiornato = ? WHERE chiave = ?").bind(timbri, bibite, sconti, f.t || 0, adessoISO(), f.k).run();
+}
+const scontoTxt = (s) => (s.perc ? ` ${s.perc}%` : "");
 const oggiRomaISO = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome" }).format(new Date());
 const promoScontiAttiva = () => { const g = oggiRomaISO(); return g >= PROMO_SCONTI.dal && g <= PROMO_SCONTI.al; };
 /* "Seguici e ricevi un regalo": un profilo = 1 bibita, Instagram + TikTok = 2 bibite. Ogni nome utente vale una volta sola.
@@ -439,7 +524,9 @@ const profiliSegui = (uid) => { const u = String(uid || "");
   if (u.startsWith("segui|")) return u.split("|").filter((x) => x.includes(":")).map((x) => { const [pf, us] = x.split(":"); return { pf, us }; });
   const [, pf, us] = u.split(":"); return us ? [{ pf, us }] : []; };
 const testoProfili = (pr) => pr.map((x) => `@${x.us} su ${x.pf === "tiktok" ? "TikTok" : "Instagram"}`).join(" e ");
+const PROMO_CHIUSA = "Questa promozione è finita: adesso ogni ordine dal sito vale un timbro della carta fedeltà.";
 async function segui(env, body) {
+  if (CARTA) throw new Errore(PROMO_CHIUSA, 410);   // i regali già presi restano validi: si controllano dal Gestore → Coupon
   await init(env);
   const pulisci = (x) => String(x || "").trim().replace(/^@+/, "").toLowerCase();
   const pr = [];
@@ -467,12 +554,9 @@ async function codiceCouponNuovo(env) {
 }
 /* Ordine annullato dal ristorante: lo sconto torna disponibile al cliente */
 async function ridaiSconto(env, id) {
-  const o = await env.DB.prepare(`SELECT uid, sconto FROM ordini WHERE id = ?`).bind(id).first();
+  const o = await env.DB.prepare(`SELECT uid, sconto, carta FROM ordini WHERE id = ?`).bind(id).first();
   if (!o) return;
-  // carta fedeltà: l'ordine annullato non conta; se aveva usato il buono, il buono torna valido
-  await env.DB.prepare(`UPDATE fedelta SET ordini = MAX(0, ordini - 1), aggiornato = ? WHERE uid = ?`).bind(adessoISO(), o.uid).run();
-  if (/fedelta/.test(o.sconto || "")) await env.DB.prepare(`UPDATE fedelta SET buono = 'valido' WHERE uid = ?`).bind(o.uid).run();
-  else await env.DB.prepare(`UPDATE fedelta SET buono = 'no' WHERE uid = ? AND buono = 'valido' AND ordini < ?`).bind(o.uid, FEDELTA.ordini).run();
+  if (o.carta) { await cartaDisfa(env, o.carta); await env.DB.prepare("UPDATE ordini SET carta = NULL WHERE id = ?").bind(id).run(); }
   await env.DB.prepare(`DELETE FROM primo_ordine WHERE uid = ? AND ordine = ?`).bind(o.uid, id).run();
   if (/benvenuto/.test(o.sconto || "")) await env.DB.prepare(`UPDATE coupon SET stato = 'valido', usato = NULL WHERE uid = ? AND tipo = 'benvenuto'`).bind(o.uid).run();
   await env.DB.prepare(`DELETE FROM collab_uso WHERE ordine = ?`).bind(id).run().catch(() => {});   // codice creatore: l'ordine annullato non conta
@@ -494,13 +578,10 @@ async function scontiMe(env, body) {
     b = { codice, stato: "valido", usato: null, creato: adessoISO() };
   }
   const primoFatto = await giaOrdinato(env, u.uid);
-  const f = await fedeltaDi(env, u.uid), buono = f.buono === "valido";
   return { ok: true, attiva, dal: PROMO_SCONTI.dal, al: PROMO_SCONTI.al, percBenvenuto: PROMO_SCONTI.benvenuto, percPrimo: PROMO_SCONTI.primoOrdine,
     verificato: u.verificato, benvenuto: b, primoFatto,
     online: attiva && !primoFatto ? PROMO_SCONTI.online : 0, // 10% solo sul primo ordine dal sito
-    fedelta: attiva ? { ordini: f.ordini, servono: FEDELTA.ordini, perc: FEDELTA.perc, buono: f.buono } : null,
-    prossimoTipo: attiva && buono ? "fedelta" : attiva && !primoFatto ? "primo" : "",
-    prossimo: attiva && buono ? FEDELTA.perc : attiva && !primoFatto ? PROMO_SCONTI.online : 0 }; // 20% col buono fedeltà, altrimenti 10% solo sul primo ordine
+    prossimoTipo: attiva && !primoFatto ? "primo" : "", prossimo: attiva && !primoFatto ? PROMO_SCONTI.online : 0 };
 }
 const eur = (n) => "€ " + n.toFixed(2).replace(".", ",");
 const minuti = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
@@ -619,6 +700,7 @@ async function pulizia(env) {
     env.DB.prepare("UPDATE follow SET ip = NULL WHERE ip IS NOT NULL AND creato < ?").bind(fa2),
     env.DB.prepare("DELETE FROM gestore_tent WHERE ultimo < ?").bind(ora - 2 * 864e5),
     env.DB.prepare("DELETE FROM gestore_sblocco WHERE scade < ?").bind(ora),
+    env.DB.prepare("DELETE FROM carta WHERE aggiornato < ?").bind(new Date(ora - 365 * 864e5).toISOString()),   // carta ferma da 12 mesi
     env.DB.prepare("DELETE FROM voglia WHERE (si = 1 AND endpoint NOT IN (SELECT endpoint FROM push_sub)) OR (si = 0 AND tolto < ?)").bind(new Date(ora - 365 * 864e5).toISOString()),
     env.DB.prepare("DELETE FROM collab_tent WHERE blocco < ?").bind(ora - 864e5)
   ]);
@@ -711,19 +793,25 @@ async function controllaOrdine(env, body, ip) {
   const recenti = await env.DB.prepare("SELECT COUNT(*) AS n FROM ordini WHERE uid = ? AND creato > ?")
     .bind(u.uid, new Date(Date.now() - 12 * 3600e3).toISOString()).first();
   if (recenti && recenti.n >= 5) throw new Errore("Hai già inviato diversi ordini oggi: per altri chiama il ristorante", 429);
-  // Buono fedeltà 20% (se ce l'ha), altrimenti 10% sul primo ordine fatto dal sito durante la promo
-  let sconto = null;
-  if (promoScontiAttiva()) {
-    if ((await fedeltaDi(env, u.uid)).buono === "valido") sconto = { tipo: "fedelta", perc: FEDELTA.perc, it: "Buono fedeltà", zh: "会员优惠券" };
-    else if (!(await giaOrdinato(env, u.uid))) sconto = { tipo: "primo", perc: PROMO_SCONTI.online, it: "Sconto primo ordine", zh: "首单优惠" };
+  // Durante le promo il 10% sul primo ordine; altrimenti la carta fedeltà: 10 € in meno e la bibita, se li ha
+  let sconto = promoScontiAttiva() && !(await giaOrdinato(env, u.uid)) ? { tipo: "primo", perc: PROMO_SCONTI.online, it: "Sconto primo ordine", zh: "首单优惠" } : null;
+  let carta = null;
+  if (CARTA) {
+    let c = await cartaDi(env, u, body.carta, o.nome);
+    if (!c.nuova && (c.bibite > 0 || c.sconti > 0)) { const l = await cartaLibera(env, c.chiave); if (l.aperte) c = l.ok ? await cartaDi(env, u, body.carta, o.nome) : { ...c, bibite: 0, sconti: 0 }; }
+    // chi non ha la carta nel telefono ma scrive numero e nome giusti usa i premi solo se paga dopo (online il totale deve essere quello che ha visto)
+    const puo = c.mia || (c.nomeOk && body.paga !== "online");
+    const usaSconto = puo && !sconto && c.sconti > 0 && sub >= CARTA.scontoMin, usaBibita = puo && c.bibite > 0;
+    if (usaSconto) sconto = { tipo: "carta", euro: CARTA.sconto, it: "Carta fedeltà", zh: "会员卡优惠" };
+    carta = { chiave: c.chiave, mia: !!(c.mia || c.nomeOk), nome: o.nome, timbro: sub >= CARTA.minimo, usaSconto: usaSconto ? 1 : 0, usaBibita: usaBibita ? 1 : 0, bibita: usaBibita && (CARTA.bibite || []).includes(body.bibita) ? body.bibita : "" };
   }
-  const meno = sconto ? Math.round(sub * sconto.perc) / 100 : 0;
+  const meno = !sconto ? 0 : sconto.euro ? Math.min(sconto.euro, sub) : Math.round(sub * sconto.perc) / 100;
   // codice creatore (collaborazioni): sconto fisso in euro per il cliente
   const cr = body.codice ? await collabValido(env, body.codice, data) : null;
   const menoCr = cr ? Math.min(cr.sconto || 0, Math.round((sub - meno) * 100) / 100) : 0;
   const tot = Math.round((sub - meno - menoCr) * 100) / 100;
   if (u.ospite) await segnaRichiesta(env, ip);   // si contano solo le richieste giuste: chi sbaglia un campo non resta bloccato
-  return { u: { uid: u.uid, email: u.email || "" }, o, righe, consegna, data, sub, sconto, meno, menoCr, tot, lontano, lang: pulisci(body.lang, 5) || "it",
+  return { u: { uid: u.uid, email: u.email || "" }, o, righe, consegna, data, sub, sconto, meno, menoCr, tot, lontano, carta, lang: pulisci(body.lang, 5) || "it",
     cr: cr ? { id: cr.id, codice: cr.codice, perc: cr.perc, conta: cr.conta } : null };
 }
 const giorniDaOggi = (data) => Math.round((Date.parse(data + "T00:00:00Z") - Date.parse(oggiRomaISO() + "T00:00:00Z")) / 86400e3);
@@ -731,13 +819,13 @@ const giorniDaOggi = (data) => Math.round((Date.parse(data + "T00:00:00Z") - Dat
 /* 2) Salva l'ordine e restituisce il numero. pag = pagamento online già incassato (oppure niente: si paga alla consegna o alla cassa) */
 async function salvaOrdine(env, d, pag) {
   const { u, o, righe, consegna, data, sconto, tot, cr } = d;
+  if (!(await cartaUsa(env, d.carta)) && !pag) throw new Errore("Il premio della carta fedeltà è già stato usato: ricarica la pagina e riprova.", 409);   // se ha già pagato online il prezzo resta quello
   const ins = await env.DB.prepare("INSERT INTO ordini (uid, email, totale, creato, nome, telefono, ora, lang, data, sconto, righe, modo, indirizzo, zona, note, creatore, pagato, pi) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .bind(u.uid, u.email, tot, adessoISO(), o.nome, o.telefono, o.ora, d.lang, data, sconto ? `${sconto.perc}% ${sconto.tipo}` : null,
+    .bind(u.uid, u.email, tot, adessoISO(), o.nome, o.telefono, o.ora, d.lang, data, sconto ? (sconto.perc ? `${sconto.perc}% ${sconto.tipo}` : `€ ${sconto.euro} ${sconto.tipo}`) : null,
       JSON.stringify(righe), consegna ? "consegna" : "ritiro", consegna ? o.indirizzo : "", consegna ? o.zona : "", o.note, cr ? cr.codice : null, pag ? pag.euro : null, pag ? pag.pi : null).run();
   const numero = ins.meta && ins.meta.last_row_id;
   await env.DB.prepare(`INSERT OR IGNORE INTO primo_ordine (uid, ordine, creato) VALUES (?, ?, ?)`).bind(u.uid, numero, adessoISO()).run();
   await env.DB.prepare("UPDATE voglia SET ordine = ?, mandati = 0 WHERE endpoint IN (SELECT endpoint FROM push_sub WHERE uid = ?)").bind(adessoISO(), u.uid).run().catch(() => {});   // promemoria: i 7 giorni ripartono
-  if (sconto && sconto.tipo === "fedelta") await env.DB.prepare(`UPDATE fedelta SET buono = 'usato', aggiornato = ? WHERE uid = ? AND buono = 'valido'`).bind(adessoISO(), u.uid).run();
   return numero;
 }
 
@@ -749,6 +837,7 @@ function testoOrdine(d, numero, pag) {
   const quandoZh = diff ? `${mm}月${dd}日 ${ZH_GIORNI[dow]} ${o.ora}` : `今天 ${o.ora}`;
   const lista = righe.map((r) => `${r.q}× ${r.n != null ? r.n + " " : ""}${r.nome} — ${eur(r.q * r.prezzo)}`);
   const t = oraRoma();
+  const regalo = !!(d.carta && d.carta.usaBibita);
   const tardi = pag && !diff && minuti(o.ora) < minutiRoma() + 10;   // ha pagato quando mancava poco all'orario scelto
   const it = [
     pag && pag.prova ? "🧪 PROVA DEL SITO – NON PREPARARE (nessun pagamento vero)" : null,
@@ -759,9 +848,10 @@ function testoOrdine(d, numero, pag) {
     lontano ? `🚩 OLTRE ${LONTANO_KM} KM: circa ${String(o.km).replace(".", ",")} km${o.trovato ? ` (${o.trovato})` : ""}` : null,
     consegna && o.paese ? `🛣 Via non trovata sulla mappa: costo calcolato dal paese «${o.paese}». Controlla l'indirizzo.` : null,
     consegna && o.indirizzo ? `🗺 Google Maps: https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${encodeURIComponent(/liguria|italia/i.test(o.indirizzo) ? o.indirizzo : o.indirizzo + ", Liguria, Italia")}` : null,
-    `🕗 ${quando}`, tardi ? "⚠️ Ha pagato all'ultimo: chiamalo se per quell'ora non ce la fate." : null, "", ...lista, "",
-    consegna || sconto ? `Piatti ${eur(sub)}${sconto ? ` − ${sconto.it.toLowerCase()} ${sconto.perc}% (${eur(meno)})` : ""}${consegna ? " + consegna (la chiede il rider)" : ""}` : null,
-    sconto ? `🎉 ${sconto.it.toUpperCase()} ${sconto.perc}% GIÀ CALCOLATO` : null,
+    `🕗 ${quando}`, tardi ? "⚠️ Ha pagato all'ultimo: chiamalo se per quell'ora non ce la fate." : null, "", ...lista,
+    regalo ? `🥤 REGALATE 1 BIBITA PICCOLA: ${d.carta.bibita || "scegliete voi"} (carta fedeltà, non si paga)` : null, "",
+    consegna || sconto ? `Piatti ${eur(sub)}${sconto ? ` − ${sconto.it.toLowerCase()}${scontoTxt(sconto)} (${eur(meno)})` : ""}${consegna ? " + consegna (la chiede il rider)" : ""}` : null,
+    sconto ? `🎉 ${sconto.it.toUpperCase()}${scontoTxt(sconto) || ` − ${eur(meno)}`} GIÀ CALCOLATO` : null,
     cr ? `🤝 CODICE CREATORE ${cr.codice}${menoCr ? ` − ${eur(menoCr)} GIÀ CALCOLATO` : ""}` : null,
     pag ? (consegna ? `💳 PAGATO ONLINE ${eur(pag.euro)}: chiedi SOLO la consegna` : `💳 PAGATO ONLINE ${eur(pag.euro)}: niente da incassare`)
       : consegna ? `💶 TOTALE ${eur(tot)} + consegna – paga alla consegna` : `💶 TOTALE ${eur(tot)} – paga alla cassa`,
@@ -776,9 +866,10 @@ function testoOrdine(d, numero, pag) {
     consegna ? `📍 地址：${o.indirizzo}` : "📍 到店自取",
     lontano ? `🚩 超过 ${LONTANO_KM} 公里：约 ${o.km} 公里` : null,
     consegna && o.paese ? `🛣 地图上找不到这条街：按城镇「${o.paese}」计算配送费，请核对地址。` : null,
-    `🕗 时间：${quandoZh}`, tardi ? "⚠️ 付款时离取餐/送餐时间很近：来不及请打电话给顾客。" : null, "", ...lista, "",
-    consegna || sconto ? `菜品 ${eur(sub)}${sconto ? ` − ${sconto.zh} ${sconto.perc}%（${eur(meno)}）` : ""}${consegna ? " + 配送费（待确认）" : ""}` : null,
-    sconto ? `🎉 ${sconto.zh} ${sconto.perc}%（已计算在内）` : null,
+    `🕗 时间：${quandoZh}`, tardi ? "⚠️ 付款时离取餐/送餐时间很近：来不及请打电话给顾客。" : null, "", ...lista,
+    regalo ? `🥤 请赠送 1 瓶小饮料：${d.carta.bibita || "你们选"}（会员卡，不收钱）` : null, "",
+    consegna || sconto ? `菜品 ${eur(sub)}${sconto ? ` − ${sconto.zh}${scontoTxt(sconto)}（${eur(meno)}）` : ""}${consegna ? " + 配送费（待确认）" : ""}` : null,
+    sconto ? `🎉 ${sconto.zh}${scontoTxt(sconto) || ` − ${eur(meno)}`}（已计算在内）` : null,
     cr ? `🤝 合作者代码 ${cr.codice}${menoCr ? ` − ${eur(menoCr)}（已计算在内）` : ""}` : null,
     pag ? (consegna ? `💳 已在线付款 ${eur(pag.euro)}：只收配送费` : `💳 已在线付款 ${eur(pag.euro)}：取餐时不用再收钱`)
       : `💶 合计 ${eur(tot)}${consegna ? " + 配送费" : ""}（${consegna ? "送达时付款" : "取餐时付款"}）`,
@@ -792,14 +883,9 @@ function testoOrdine(d, numero, pag) {
 async function chiudiOrdine(env, d, numero, pag) {
   const { u, o, sconto, meno, menoCr, tot, cr, data } = d;
   if (cr) await collabRegistra(env, cr, { giorno: data, importo: tot, persone: 1, nota: `Ordine n. ${numero}`, ordine: numero }).catch(() => {});
-  // carta fedeltà (solo nei giorni della promo): conta l'ordine; al 5° si sblocca il buono del 20% (uno solo)
-  const inPromo = promoScontiAttiva();
-  if (inPromo) await env.DB.prepare(`INSERT INTO fedelta (uid, ordini, buono, aggiornato) VALUES (?, 1, 'no', ?) ON CONFLICT (uid) DO UPDATE SET ordini = ordini + 1, aggiornato = excluded.aggiornato`).bind(u.uid, adessoISO()).run();
-  const sblocca = inPromo ? await env.DB.prepare(`UPDATE fedelta SET buono = 'valido' WHERE uid = ? AND buono = 'no' AND ordini >= ?`).bind(u.uid, FEDELTA.ordini).run() : null;
-  const nuovoBuono = !!(sblocca && sblocca.meta && sblocca.meta.changes === 1);
-  if (nuovoBuono && AVVISO_COUPON) await tg(env, `🎁 ${o.nome} (${o.telefono}) ha fatto ${FEDELTA.ordini} ordini dal sito: il suo prossimo ordine avrà il buono fedeltà del ${FEDELTA.perc}% (già calcolato).\n🎁 ${o.nome} 已在网站下单 ${FEDELTA.ordini} 次：下一单自动享受 ${FEDELTA.perc}% 会员优惠。`, CONFIG.CHAT_ORDINI || CONFIG.CHAT_ID);
-  return { ok: true, numero, totale: tot, sconto: sconto ? { tipo: sconto.tipo, perc: sconto.perc, meno } : null, creatore: cr ? { codice: cr.codice, meno: menoCr } : null,
-    nuovoBuono: nuovoBuono ? FEDELTA.perc : 0, servono: FEDELTA.ordini, ...(pag ? { pagato: pag.euro, prova: !!pag.prova } : {}) };
+  const c = d.carta && CARTA ? await cartaTimbra(env, d.carta, numero).catch(() => null) : null;
+  return { ok: true, numero, totale: tot, sconto: sconto ? { tipo: sconto.tipo, perc: sconto.perc || 0, meno } : null, creatore: cr ? { codice: cr.codice, meno: menoCr } : null,
+    ...(c ? { carta: { ...c, bibita: d.carta.usaBibita ? d.carta.bibita || "a scelta" : "" } } : {}), ...(pag ? { pagato: pag.euro, prova: !!pag.prova } : {}) };
 }
 
 async function ordine(env, body, ip) {
@@ -807,7 +893,7 @@ async function ordine(env, body, ip) {
   if (body.paga === "online") return apriPagamento(env, d, body);
   const numero = await salvaOrdine(env, d, null);
   if (!(await tg(env, testoOrdine(d, numero, null), CONFIG.CHAT_ORDINI || CONFIG.CHAT_ID))) {
-    if (d.sconto && d.sconto.tipo === "fedelta") await env.DB.prepare(`UPDATE fedelta SET buono = 'valido' WHERE uid = ?`).bind(d.u.uid).run();
+    if (d.carta && (d.carta.usaSconto || d.carta.usaBibita)) await cartaRidai(env, d.carta).catch(() => {});
     throw new Errore("Non siamo riusciti a inviare l'ordine. Chiama il ristorante.", 502);
   }
   return chiudiOrdine(env, d, numero, null);
@@ -1061,6 +1147,7 @@ async function promoIscrivi(env, body) {
   if (!u || !u.verificato) throw new Errore("Accedi e conferma la tua email per partecipare.", 401);
   const gia = await env.DB.prepare(`SELECT * FROM promoter WHERE uid = ?`).bind(u.uid).first();
   if (gia) return promoMe(env, body, u);
+  if (CARTA) throw new Errore(PROMO_CHIUSA, 410);
   const nome = pulisci(body.nome, 60), telefono = pulisci(body.telefono, 30);
   if (nome.length < 2) throw new Errore("Scrivi il tuo nome.");
   if (telefono.replace(/\D/g, "").length < 8) throw new Errore("Scrivi un numero di telefono valido.");
@@ -1082,6 +1169,7 @@ async function promoSocial(env, body) {
     if (p) await env.DB.prepare(r.includes(":") ? `DELETE FROM follow WHERE codice = ? AND username = ? AND stato != 'ok'` : `DELETE FROM follow WHERE codice = ? AND username LIKE ? AND stato != 'ok'`).bind(p.codice, r.includes(":") ? r : r + ":%").run();
     return promoMe(env, body, u);
   }
+  if (CARTA) throw new Errore(PROMO_CHIUSA, 410);
   const voci = [];
   for (const pf of ["instagram", "tiktok"]) {
     const us = pulisci(body[pf], 40).replace(/^@+/, "").toLowerCase(); if (!us) continue;
@@ -1120,6 +1208,7 @@ async function promoMe(env, body, uGia) {
 }
 
 async function promoInvito(env, body) {
+  if (CARTA) throw new Errore(PROMO_CHIUSA, 410);
   const codice = pulisci(body.codice, 20).toUpperCase();
   const p = await env.DB.prepare(`SELECT nome FROM promoter WHERE codice = ?`).bind(codice).first();
   if (!p) throw new Errore("Questo invito non esiste.", 404);
@@ -1127,6 +1216,7 @@ async function promoInvito(env, body) {
 }
 
 async function promoFollow(env, body, ip) {
+  if (CARTA) throw new Errore(PROMO_CHIUSA, 410);
   const codice = pulisci(body.codice, 20).toUpperCase();
   const username = pulisci(body.username, 40).replace(/^@+/, "").toLowerCase();
   const piattaforma = body.piattaforma === "tiktok" ? "TikTok" : "Instagram";
@@ -1584,7 +1674,8 @@ async function gestDati(env, body) {
   const cl = await env.DB.prepare("SELECT * FROM collab ORDER BY al DESC, id DESC").all().catch(() => ({ results: [] }));
   const collab = []; for (const c of cl.results || []) collab.push(await collabRiepilogo(env, c));
   const storico = await env.DB.prepare("SELECT giorno, visite, ritorni, ordini, incasso, consegne, ritiri, annullati, prenot, persone, pers_pranzo, pers_cena FROM storico ORDER BY giorno").all().catch(() => ({ results: [] }));
-  return { ok: true, prenot: prenot.results || [], ordini: ordini.results || [], follower: follower.results || [], eventi: eventi.results || [], visite: await statVisite(env).catch(() => null), storico: storico.results || [], collab, recensioni: rec.results || [], seguaci: (seg.results || []).map((x) => ({ codice: x.codice, stato: x.stato, creato: x.creato, usato: x.usato, profili: profiliSegui(x.uid) })) };
+  const carta = CARTA ? { regole: CARTA, ...(await env.DB.prepare("SELECT COUNT(*) AS clienti, COALESCE(SUM(totale), 0) AS timbri, COALESCE(SUM(bibite), 0) AS bibite, COALESCE(SUM(sconti), 0) AS sconti FROM carta").first().catch(() => ({}))) } : null;
+  return { ok: true, carta, prenot: prenot.results || [], ordini: ordini.results || [], follower: follower.results || [], eventi: eventi.results || [], visite: await statVisite(env).catch(() => null), storico: storico.results || [], collab, recensioni: rec.results || [], seguaci: (seg.results || []).map((x) => ({ codice: x.codice, stato: x.stato, creato: x.creato, usato: x.usato, profili: profiliSegui(x.uid) })) };
 }
 
 /* ---------------- 💶 Soldi: incassi del sito e bonifici di Stripe ----------------
@@ -2302,6 +2393,7 @@ export default {
       if (url.pathname === "/ordine/nonpagato") return json(await lasciaPagamento(env, body));
       if (url.pathname === "/ordine/stato") return json(await statoOrdine(env, body));
       if (url.pathname === "/sconti/me") return json(await scontiMe(env, body));
+      if (url.pathname === "/carta/stato") return json(await cartaStato(env, body));
       if (url.pathname === "/promo/iscrivi") return json(await promoIscrivi(env, body));
       if (url.pathname === "/promo/social") return json(await promoSocial(env, body));
       if (url.pathname === "/promo/me") return json(await promoMe(env, body));

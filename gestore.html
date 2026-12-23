@@ -298,7 +298,7 @@ function viewHome() {
         <button class="b" id="logout">Esci</button>
       </div>
       <nav>
-        ${["oggi", "ordini", "soldi", "coupon", "collab", "follower", "eventi", "visite", "calendario", "natan"].map((k) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${{oggi:"📅 Oggi",ordini:"🛵 Ordini",soldi:"💶 Soldi",coupon:"🎁 Coupon",collab:"🤝 Collaborazioni",follower:"🔔 Follower",eventi:"🎉 Eventi",visite:"📊 Visite",calendario:"🗓 Calendario",natan:"🤖 Natan"}[k]}</button>`).join("")}
+        ${["oggi", "ordini", "soldi", "coupon", "collab", ...((dati.follower || []).length || (dati.seguaci || []).some((x) => x.stato !== "usato") ? ["follower"] : []), "eventi", "visite", "calendario", "natan"].map((k) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${{oggi:"📅 Oggi",ordini:"🛵 Ordini",soldi:"💶 Soldi",coupon:"🎁 Coupon",collab:"🤝 Collaborazioni",follower:"🔔 Follower",eventi:"🎉 Eventi",visite:"📊 Visite",calendario:"🗓 Calendario",natan:"🤖 Natan"}[k]}</button>`).join("")}
       </nav>
     </header>
     <main>${{oggi: viewOggi, ordini: viewOrdini, soldi: viewSoldi, coupon: viewCoupon, collab: viewCollab, follower: viewFollower, eventi: viewEventi, visite: viewVisite, calendario: viewCalendario, natan: viewNatan}[tab]()}</main>`;
@@ -571,9 +571,17 @@ function bindCollab() {
 }
 
 function viewCoupon() {
-  return `
+  const c = dati.carta, R = (c && c.regole) || {};
+  return `${c ? `
     <div class="card">
-      <h3>🎁 Controlla un coupon</h3>
+      <h3>🍣 Carta fedeltà <span class="meta">会员卡</span></h3>
+      <p class="meta">1 timbro per ogni ordine dal sito da almeno ${Number(R.minimo)} €. Con ${Number(R.bibitaA)} timbri una bibita piccola, con ${Number(R.timbri)} timbri ${Number(R.sconto)} € in meno su un ordine da almeno ${Number(R.scontoMin)} €, poi si ricomincia. Fa tutto il sito: nel messaggio dell'ordine c'è scritto cosa regalare.<br>
+        网站订单满 ${Number(R.minimo)} 欧 = 1 个章。${Number(R.bibitaA)} 个章送一瓶小饮料，${Number(R.timbri)} 个章满 ${Number(R.scontoMin)} 欧减 ${Number(R.sconto)} 欧，然后重新开始。系统自动计算，订单消息里会写清楚。</p>
+      <p><strong>${Number(c.clienti) || 0}</strong> clienti con la carta · <strong>${Number(c.timbri) || 0}</strong> timbri dati · premi ancora da usare: <strong>${Number(c.bibite) || 0}</strong> bibite e <strong>${Number(c.sconti) || 0}</strong> sconti</p>
+    </div>` : ""}
+    <div class="card">
+      <h3>🎁 Controlla un vecchio coupon</h3>
+      <p class="meta" style="margin:0 0 10px">I regali per chi ci segue sono finiti il 23 dicembre: chi aveva già un codice lo può ancora usare. 以前的优惠码仍然有效。</p>
       <div class="field"><label>Codice (quello che il cliente ti mostra)</label><input id="cod-in" inputmode="numeric" placeholder="es. 234543"></div>
       <button class="b gold" id="cod-cerca">Cerca</button>
       <div id="cod-out" style="margin-top:14px"></div>
@@ -1016,7 +1024,7 @@ function ntContesto() {
   if (R.ordini) r.push(`Consegna (costo in base ai km in auto, calcolati dall'indirizzo): ${(R.ordini.zone || []).map((z) => `${z.nome}${z.info ? " (" + z.info + ")" : ""} € ${z.costo}${z.noOre ? " (non nelle ore di punta " + z.noOre.map((x) => x.join("–")).join(" e ") + ")" : ""}`).join(", ")}; minimo € ${R.ordini.minimo}; anche su Just Eat.`);
   const cats = (R.menu || []).map((c) => { const p = c.piatti.map((x) => x.prezzo).filter((x) => x != null); return `${c.categoria} (${c.piatti.length} piatti, € ${Math.min(...p)}–${Math.max(...p)})`; });
   r.push(`Menu: ${cats.join("; ")}.`);
-  r.push(`SITO: pagine Home (offerte, social, invita amici), Menu (asporto o al ristorante, filtri, quiz «Non sai cosa prendere?»), Ordina (asporto/consegna senza account, si paga alla consegna), Prenota (nome e telefono, pulsanti giorno e ora), Account (ordini, carta fedeltà, invita amici con codice sconto), assistente Natan a pulsanti. 7 lingue. Foto dei piatti: quasi nessuna (solo 1). Indirizzo ESATTO del sito: https://yugosestri.com (scrivilo sempre così, senza «www»; NON esiste yugo.it né altri domini). NON esiste un'app da scaricare negli store: il sito si può solo «aggiungere alla schermata Home» del telefono. Il quiz «Non sai cosa prendere?» e Natan a pulsanti ci sono già: non proporli come novità. ESISTE già lo sconto del 10% sul primo ordine fatto dal sito (calcolato in automatico; sul sito è pubblicizzato dall'11 al 22 novembre 2026${oggi >= "2026-11-19" && oggi <= "2026-11-22" ? ": SCADE A BREVE" : ""}) e il buono fedeltà per chi ha già ordinato: sono veri, non dire che sono inventati. Dopo l'ordine il cliente vede uno scontrino riepilogativo con tutti i piatti e il totale.`);
+  r.push(`SITO: pagine Home (offerte, carta fedeltà: 1 timbro per ogni ordine dal sito da almeno 20 €, 3 timbri = una bibita, 6 timbri = 10 € in meno su un ordine da almeno 30 €), Menu (asporto o al ristorante, filtri, quiz «Non sai cosa prendere?»), Ordina (asporto/consegna senza account, si paga alla consegna), Prenota (nome e telefono, pulsanti giorno e ora), Account (ordini, carta fedeltà), assistente Natan a pulsanti. 7 lingue. Foto dei piatti: quasi nessuna (solo 1). Indirizzo ESATTO del sito: https://yugosestri.com (scrivilo sempre così, senza «www»; NON esiste yugo.it né altri domini). NON esiste un'app da scaricare negli store: il sito si può solo «aggiungere alla schermata Home» del telefono. Il quiz «Non sai cosa prendere?» e Natan a pulsanti ci sono già: non proporli come novità. ESISTE già lo sconto del 10% sul primo ordine fatto dal sito (calcolato in automatico; sul sito è pubblicizzato dall'11 al 22 novembre 2026${oggi >= "2026-11-19" && oggi <= "2026-11-22" ? ": SCADE A BREVE" : ""}) e il buono fedeltà per chi ha già ordinato: sono veri, non dire che sono inventati. Dopo l'ordine il cliente vede uno scontrino riepilogativo con tutti i piatti e il totale.`);
   const scad = (al) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(al || "")) return ""; const g = Math.round((new Date(al + "T12:00:00") - new Date(oggi + "T12:00:00")) / 864e5); return g < 0 ? " (GIÀ SCADUTA)" : g === 0 ? " (SCADE OGGI)" : g === 1 ? " (SCADE DOMANI)" : g <= 3 ? ` (SCADE TRA ${g} GIORNI)` : ` (scade tra ${g} giorni)`; };
   const ev = (dati.eventi || []).map((e) => `${e.nome}${e.descrizione ? " (" + String(e.descrizione).slice(0, 160) + ")" : ""} dal ${e.dal} al ${e.al}${scad(e.al)}${e.sconto ? ", sconto " + e.sconto : ""}`);
   r.push(`OFFERTE ATTIVE (sono le UNICHE: non esistono altri sconti oltre a queste; se ne proponi una nuova, scrivi chiaramente che è un'idea nuova da attivare): ${ev.length ? ev.join(" | ") : "nessuna"}.`);

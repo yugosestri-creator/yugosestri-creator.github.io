@@ -1480,3 +1480,17 @@ a, button, label, summary, select { touch-action: manipulation; }
 .interr i::after { content: ""; position: absolute; left: 3px; top: 3px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgb(0 0 0 / .3); transition: transform .3s var(--molla); }
 .interr[aria-checked="true"] i { background: #35C46B; } .interr[aria-checked="true"] i::after { transform: translateX(20px); }
 .interr:disabled { opacity: .6; }
+
+/* Carta fedeltà: una tessera dorata con i timbri (home, account, conferma dell'ordine) */
+.fed { padding: 18px 18px 20px; border-radius: 26px; background: linear-gradient(150deg, #F0D59A 0%, #D0A352 48%, #9A7130 100%); color: #2A1B05; box-shadow: 0 18px 40px rgb(0 0 0 / .28), inset 0 1px 0 rgb(255 255 255 / .55); }
+.fed-su { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; } .fed-su b { font-size: 18px; font-weight: 700; letter-spacing: -.02em; } .fed-su span { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fed-giri { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.fed-giri li { aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; background: rgb(42 27 5 / .1); box-shadow: inset 0 0 0 1.5px rgb(42 27 5 / .3); }
+.fed-giri i { font-style: normal; font-weight: 700; font-size: 15px; letter-spacing: -.03em; line-height: 1; } .fed-giri li.pr { background: rgb(255 255 255 / .38); } .fed-giri li.pr i { font-size: clamp(12px, 3.5vw, 16px); }
+.fed-giri li.on { background: #FFF9EC; box-shadow: 0 3px 9px rgb(42 27 5 / .32); } .fed-giri li.on i { font-size: clamp(19px, 6vw, 26px); }
+.fed-giri li.ora { animation: fed-timbro .75s cubic-bezier(.2, .9, .3, 1.2) .55s both; }
+@keyframes fed-timbro { 0% { transform: scale(2.6) rotate(-20deg); opacity: 0; } 50% { transform: scale(.88) rotate(5deg); opacity: 1; } 100% { transform: none; opacity: 1; } }
+.fed-dice { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -.015em; line-height: 1.35; color: var(--fg); }
+.fed-fatto { margin: 18px 0; display: grid; gap: 12px; text-align: left; } .ord-ok .fed-fatto .fed-dice { text-align: center; }
+.fed-riga { margin: 0; padding: 13px 16px; border-radius: 18px; background: rgb(226 194 124 / .16); color: var(--fg); font-size: 15px; line-height: 1.4; }
+@media (prefers-reduced-motion: reduce) { .fed-giri li.ora { animation: none; } }

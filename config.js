@@ -89,6 +89,10 @@ window.YUGO_CONFIG = {
     notaMenuRistorante: "Prezzi alla carta. Coperto € 2,00.",
     // Menu da tavolo: quando c'è, mettilo qui con la stessa forma di "menu". Finché è vuoto si usa "menu".
     // Ordini da casa dal sito: arrivano su Telegram. Il cliente paga alla consegna o al ritiro.
+    /* Carta fedeltà (dal 23/12/2026): 1 timbro per ogni ordine dal sito con almeno "minimo" € di piatti.
+       A "bibitaA" timbri una bibita in omaggio nell'ordine dopo; a "timbri" timbri "sconto" € in meno su un ordine da almeno "scontoMin" €, poi si ricomincia.
+       I timbri li conta il server (telegram-worker.js): per cambiare le regole basta cambiare questi numeri. */
+    carta: { minimo: 20, timbri: 6, bibitaA: 3, sconto: 10, scontoMin: 30, bibite: ["Coca-Cola", "Fanta", "Sprite", "Estathè", "Acqua naturale", "Acqua frizzante"] },
     ordini: {
       // Consegne a domicilio: metti true per sospenderle
       consegnaSospesa: false,
@@ -818,7 +822,9 @@ window.YUGO_CONFIG = {
     worker: "https://yugo-bot.yugosestri.workers.dev"
   },
 
-  /* ---------- 4. INVITA AMICI ----------
+  /* ---------- 4. INVITA AMICI (CHIUSO il 23/12/2026) ----------
+     Non si prendono più punti per like e follow (legge 34/2026): adesso c'è la carta fedeltà.
+     Questi testi servono solo a chi aveva già un coupon o una barra piena: li può ancora usare.
      Premio per ogni livello (il livello 1 si sblocca con 2 amici, poi 10, 25, 30, 40, 55, 70, 90, 110).
      Ogni premio vale per UNA sola persona. Quando un livello è completo, quegli amici non contano più.
      I premi veri del ristorante sono anche in telegram-worker.js (BUONI): se li cambi, cambiali in tutti e due. */
