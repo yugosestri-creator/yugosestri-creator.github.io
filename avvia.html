@@ -2,6 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="utf-8">
+<script src="dominio.js?v=85"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Avvia Gestore Yugo</title>
 <meta name="robots" content="noindex, nofollow">
@@ -34,7 +35,7 @@
   <p class="hint">La password resta sul tuo browser e va solo al worker Yugo.</p>
 </div>
 <script>
-const WORKER = "https://yugo-bot.yugosestri.workers.dev";
+const WORKER = /(^|\.)yugosestri\.com$/.test(location.hostname) ? location.origin : "https://yugo-bot.yugosestri.workers.dev";
 const f=document.getElementById('f'),out=document.getElementById('out'),pw=document.getElementById('pw');
 f.addEventListener('submit',async e=>{
   e.preventDefault();out.className='out';out.textContent='';
