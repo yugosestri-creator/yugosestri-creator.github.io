@@ -1033,3 +1033,13 @@ body:has(#cart-bar:not([hidden])) .natan-fab { bottom: calc(var(--tabbar-h) + en
 .so-form { margin-top: 6px; }
 
 .od-campo { position: relative; }
+/* Allergeni e dati della ditta */
+.dish-all { display: block; margin-top: 3px; font-size: 11.5px; font-weight: 600; color: var(--muted); letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+.all-legenda { margin: 0 0 14px; border: 1px solid var(--line); border-radius: 12px; padding: 0 14px; }
+.all-legenda summary { cursor: pointer; padding: 12px 0; font-size: 14px; font-weight: 700; }
+.all-legenda ol { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 4px 14px; margin: 0 0 10px; padding-left: 26px; font-size: 14px; }
+.all-legenda li::marker { color: var(--gold); font-weight: 700; }
+.all-legenda .hint { padding-bottom: 12px; }
+.ord-all, .ord-cond { margin-top: 10px; }
+.piede { padding: 6px 0 4px; }
+.piede .legal { line-height: 1.7; overflow-wrap: anywhere; }
