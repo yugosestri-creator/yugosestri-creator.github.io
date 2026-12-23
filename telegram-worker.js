@@ -2162,91 +2162,99 @@ async function promemoria(env, quando) {
   return n;
 }
 
-/* ---------------- PC di Kevin che aiuta Natan (consulente del Gestore) ----------------
-   Il PC fisso ha un indirizzo che cambia a ogni avvio (tunnel trycloudflare): lo scrive qui da solo,
-   con il codice NATAN_PC_KEY (segreto impostato da Kevin su Cloudflare). Il Gestore lo legge da qui. */
-async function natanPc(env, request, quale) {   // quale: "natan_pc" (PC fisso) o "natan_grande" (Mac + PC insieme)
+/* ---------------- Natan, l'AI del Gestore ----------------
+   Natan gira sul Mac e sul PC fisso di Kevin (programma natan_pc.py + Ollama), mai su un cloud a pagamento.
+   I due computer hanno un indirizzo che cambia a ogni avvio (tunnel trycloudflare): lo scrivono qui da soli, ognuno con la sua chiave,
+   e il telefono parla solo con questo server. Chi è entrato nel Gestore non deve scrivere altri codici.
+   - PC fisso: chiave NATAN_PC_KEY (segreto su Cloudflare).
+   - Mac: si collega con un codice usa e getta. Nel Gestore si preme «Dammi il codice», escono 8 numeri validi 15 minuti, si scrivono nel
+     programma di installazione sul Mac e il server gli dà la sua chiave. La chiave non è salvata da nessuna parte: si ricava da
+     NATAN_PC_KEY e da un numero a caso nel database. Collegare di nuovo un Mac spegne la chiave di prima. */
+const TUNNEL_OK = /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/;
+const NATAN_CHI = { mac: "Il Mac", pc: "Il PC fisso" };
+const esa = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+async function firmaEsa(chiave, testo) {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(chiave), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return esa(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(testo)));
+}
+const natanLeggi = async (env, nome) => { const r = await env.DB.prepare("SELECT valore FROM chiavi WHERE nome = ?").bind(nome).first(); try { return r ? JSON.parse(r.valore) : {}; } catch { return {}; } };
+const natanScrivi = (env, nome, v) => env.DB.prepare("INSERT INTO chiavi (nome, valore) VALUES (?1, ?2) ON CONFLICT(nome) DO UPDATE SET valore = ?2").bind(nome, JSON.stringify(v)).run();
+/* La chiave giusta di ognuno dei due computer ("" = non ancora collegato) */
+async function natanChiave(env, dove) {
+  if (!env.NATAN_PC_KEY) return "";
+  if (dove === "pc") return String(env.NATAN_PC_KEY);
+  const { id } = await natanLeggi(env, "natan_mac_id");
+  return id ? firmaEsa(String(env.NATAN_PC_KEY), "natan-mac:" + id) : "";
+}
+/* Il computer dice il suo indirizzo (POST) o si chiede se è acceso (GET: solo sì/no, l'indirizzo non si mostra a nessuno) */
+async function natanComputer(env, request, dove) {
   await init(env);
-  if (request.method === "GET") {
-    const r = await env.DB.prepare("SELECT valore FROM chiavi WHERE nome = ?").bind(quale).first(), v = r ? JSON.parse(r.valore) : {};
-    return { acceso: !!v.url, agg: v.agg || "" }; // l'indirizzo del PC non si mostra a nessuno: lo usa solo questo server
-  }
+  if (request.method !== "POST") { const v = await natanLeggi(env, "natan_" + dove); return { acceso: !!v.url, agg: v.agg || "" }; }
   const body = await request.json().catch(() => ({}));
   if (!env.NATAN_PC_KEY) throw new Errore("Codice del PC non impostato su Cloudflare (NATAN_PC_KEY).", 503);
-  if (!uguali(body.chiave, env.NATAN_PC_KEY)) throw new Errore("Codice sbagliato.", 401);
+  if (dove === "mac" && body.abbina != null) return natanAbbinato(env, body);
+  const giusta = await natanChiave(env, dove);
+  if (!giusta || !uguali(body.chiave, giusta)) throw new Errore("Codice sbagliato.", 401);
   const url = String(body.url || "").trim().replace(/\/$/, "");
-  if (url && !/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(url)) throw new Errore("Indirizzo non valido.", 400);
-  const v = { url, modello: pulisci(body.modello, 60), agg: adessoISO() };
-  await env.DB.prepare("INSERT INTO chiavi (nome, valore) VALUES (?2, ?1) ON CONFLICT(nome) DO UPDATE SET valore = ?1").bind(JSON.stringify(v), quale).run();
+  if (url && !TUNNEL_OK.test(url)) throw new Errore("Indirizzo non valido.", 400);
+  await natanScrivi(env, "natan_" + dove, { url, modello: pulisci(body.modello, 60), agg: adessoISO() });
   return { ok: true };
 }
-
-/* ---------------- Natan per il Gestore: il server del sito fa da ponte ----------------
-   Chi è entrato nel Gestore (password + codice Telegram) può fare domande a Natan senza altri codici:
-   i codici di Mac e PC stanno solo qui su Cloudflare (segreti NATAN_MAC_CODICE e NATAN_PC_KEY), mai nel telefono. */
-const NATAN_PONTE = "https://kacr268698-pixel.github.io/natan/ponte.json";
-const TUNNEL_OK = /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/;
-let natanMacCache = { url: "", t: 0 };
-function natanCodiceMac(env) { const v = String(env.NATAN_MAC_CODICE || ""); return ((v.match(/codice=([A-Za-z0-9_-]+)/) || [])[1] || v).trim(); }
-async function natanDove(env, dove, fresco) {
-  if (dove === "mac") {
-    if (fresco || Date.now() - natanMacCache.t > 60000) {
-      const p = await fetch(NATAN_PONTE + "?t=" + Date.now(), { cf: { cacheTtl: 0 } }).then((r) => r.json()).catch(() => ({}));
-      const u = String(p.url || "").replace(/\/$/, "");
-      natanMacCache = { url: TUNNEL_OK.test(u) ? u : "", t: Date.now() };
-    }
-    return { url: natanMacCache.url, cod: natanCodiceMac(env) };
+/* Nel Gestore: un codice di 8 numeri per collegare il Mac. Vale 15 minuti, una volta sola, al massimo 8 tentativi */
+const NATAN_ABBINA_MIN = 15;
+async function natanAbbina(env, body) {
+  await gestVerifica(env, body);
+  if (!env.NATAN_PC_KEY) throw new Errore("Manca NATAN_PC_KEY su Cloudflare.", 503);
+  const codice = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1e8).padStart(8, "0");
+  await natanScrivi(env, "natan_abbina", { h: await sha("natan-abbina|" + codice), scade: Date.now() + NATAN_ABBINA_MIN * 60e3, prove: 0 });
+  return { ok: true, codice, minuti: NATAN_ABBINA_MIN };
+}
+async function natanAbbinato(env, body) {
+  const a = await natanLeggi(env, "natan_abbina");
+  if (!a.h || a.scade < Date.now() || a.prove >= 8) throw new Errore("Codice scaduto: nel Gestore premi di nuovo «Dammi il codice».", 410);
+  if (!uguali(await sha("natan-abbina|" + String(body.abbina).replace(/\D/g, "")), a.h)) {
+    await natanScrivi(env, "natan_abbina", { ...a, prove: a.prove + 1 });
+    throw new Errore("Codice sbagliato: ricontrolla gli 8 numeri.", 401);
   }
-  if (dove !== "pc" && dove !== "grande") throw new Errore("Natan sconosciuto.", 400);
+  await env.DB.prepare("DELETE FROM chiavi WHERE nome = 'natan_abbina'").run();
+  await natanScrivi(env, "natan_mac_id", { id: esa(crypto.getRandomValues(new Uint8Array(16))), da: adessoISO() });
+  return { ok: true, chiave: await natanChiave(env, "mac") };
+}
+async function natanDove(env, dove) {
+  if (dove !== "pc" && dove !== "mac") throw new Errore("Natan sconosciuto.", 400);
   await init(env);
-  const r = await env.DB.prepare("SELECT valore FROM chiavi WHERE nome = ?").bind(dove === "pc" ? "natan_pc" : "natan_grande").first();
-  const v = r ? JSON.parse(r.valore) : {};
-  return { url: TUNNEL_OK.test(v.url || "") ? v.url : "", cod: String(env.NATAN_PC_KEY || ""), modello: v.modello || "" };
+  const [v, cod] = await Promise.all([natanLeggi(env, "natan_" + dove), natanChiave(env, dove)]);
+  return { url: TUNNEL_OK.test(v.url || "") ? v.url : "", cod, modello: v.modello || "", agg: v.agg || "" };
 }
-/* Diagnosi per chi è nel Gestore (solo sì/no e codici di errore, nessun indirizzo né codice): per capire perché il Mac risulta spento */
-async function natanDiagnosi() {
-  const out = {};
-  try {
-    const r = await fetch(NATAN_PONTE + "?t=" + Date.now(), { cf: { cacheTtl: 0 } });
-    out.ponte_http = r.status;
-    const p = await r.json().catch(() => ({}));
-    const u = String(p.url || "").replace(/\/$/, "");
-    out.ponte_url_valido = TUNNEL_OK.test(u);
-    out.ponte_aggiornato = p.aggiornato ? new Date(p.aggiornato * 1000).toISOString() : "";
-    if (u) {
-      const t0 = Date.now();
-      try { const q = await fetch(u + "/ping", { signal: AbortSignal.timeout(8000) }); out.ping_http = q.status; out.ping_corpo = (await q.text()).slice(0, 120); }
-      catch (e) { out.ping_errore = String(e && e.message || e).slice(0, 160); }
-      out.ping_ms = Date.now() - t0;
-    }
-  } catch (e) { out.ponte_errore = String(e && e.message || e).slice(0, 160); }
-  return out;
-}
+/* Chi è acceso, con che modello, e se uno dei due sta ancora scaricando il suo (con la percentuale) */
 async function natanStato(env, body) {
   await gestVerifica(env, body);
-  const out = {};
-  await Promise.all(["mac", "pc", "grande"].map(async (k) => {
-    const d = await natanDove(env, k, true);
-    let on = false, modello = d.modello || "";
-    if (d.url) { try { const r = await fetch(d.url + "/ping", { signal: AbortSignal.timeout(6000) }); const j = await r.json(); on = !!(j && j.ok !== false); if (j.modello) modello = j.modello; } catch { on = false; } }
-    out[k] = { on, modello, codice: !!d.cod };
+  const out = {}, num = (x, max) => Math.max(0, Math.min(max, Math.round(+x || 0)));
+  await Promise.all(["mac", "pc"].map(async (k) => {
+    const d = await natanDove(env, k), o = out[k] = { on: false, vivo: false, modello: d.modello, collegato: !!d.cod, agg: d.agg };
+    if (!d.url) return;
+    try {
+      const r = await fetch(d.url + "/ping", { signal: AbortSignal.timeout(6000) }), j = await r.json();
+      o.on = j.ok === true; o.vivo = o.on || j.vivo === true;
+      if (j.modello) o.modello = pulisci(j.modello, 60);
+      if (j.scarica && j.scarica.modello) o.scarica = { modello: pulisci(j.scarica.modello, 60), perc: num(j.scarica.perc, 100), minuti: j.scarica.minuti == null ? null : num(j.scarica.minuti, 9999) };
+    } catch { /* spento o irraggiungibile */ }
   }));
   return out;
 }
 async function natanChiedi(env, body) {
   await gestVerifica(env, body);
-  const d = await natanDove(env, body.dove);
-  const chi = { mac: "il Mac", pc: "il PC fisso", grande: "Natan Grande" }[body.dove];
-  if (!d.cod) throw new Errore(body.dove === "mac" ? "Manca il codice del Mac su Cloudflare (NATAN_MAC_CODICE)." : "Manca NATAN_PC_KEY su Cloudflare.", 503);
+  const d = await natanDove(env, body.dove), chi = NATAN_CHI[body.dove];
+  if (!d.cod) throw new Errore(body.dove === "mac" ? "Il Mac non è ancora collegato." : "Manca NATAN_PC_KEY su Cloudflare.", 503);
   if (!d.url) throw new Errore(`${chi} è spento.`, 503);   // l'indirizzo si rilegge a ogni richiesta (cambia a ogni riavvio)
   const corpo = JSON.stringify(body.corpo || {});
   if (corpo.length > 400000) throw new Errore("Domanda troppo lunga.", 400);
   let r;
-  try { r = await fetch(d.url + "/consulente", { method: "POST", headers: { "Authorization": "Bearer " + d.cod, "Content-Type": "application/json" }, body: corpo }); }
-  catch { natanMacCache.t = 0; throw new Errore(`Non riesco a raggiungere ${chi}: forse si è appena riavviato o è spento. Riprova tra un minuto.`, 503); }
+  try { r = await fetch(d.url + "/consulente", { method: "POST", signal: AbortSignal.timeout(25000), headers: { "Authorization": "Bearer " + d.cod, "Content-Type": "application/json" }, body: corpo }); }
+  catch { throw new Errore(`${chi} non risponde: forse si è appena riavviato o è spento. Riprova tra un minuto.`, 503); }
   const j = await r.json().catch(() => ({}));
-  if (r.status === 401) throw new Errore(`Il codice di ${chi} salvato su Cloudflare non è giusto.`, 502);
-  if (r.status === 404) throw new Errore(body.dove === "mac" ? "Il Natan del Mac non ha ancora il «consulente»: chiudi Natan e riaprilo." : `${chi} non ha il «consulente».`, 502);
+  if (r.status === 401) throw new Errore(`${chi} va collegato di nuovo: la sua chiave non è più quella giusta.`, 502);
+  if (r.status === 404) throw new Errore(`${chi} non ha il «consulente».`, 502);
   if (r.status === 429) throw new Errore(`${chi} sta ancora rispondendo alla domanda di prima: aspetta e riprova.`, 429);
   if (!r.ok || !j.job) throw new Errore(j.error || `${chi} non ha risposto.`, 502);
   return { job: j.job };
@@ -2254,13 +2262,14 @@ async function natanChiedi(env, body) {
 async function natanJob(env, body) {
   await gestVerifica(env, body);
   const d = await natanDove(env, body.dove);
-  if (!d.url || !d.cod) return { text: "", done: false, error: "" };
+  if (!d.url || !d.cod) return { text: "", done: false, error: "", rete: true };
   try {
-    const r = await fetch(d.url + "/job?id=" + encodeURIComponent(String(body.id || "")), { headers: { "Authorization": "Bearer " + d.cod } });
-    if (r.status === 404) return { text: "", done: true, error: `${{ mac: "Il Mac", pc: "Il PC fisso", grande: "Natan Grande" }[body.dove] || "Natan"} si è riavviato mentre rispondeva: riprova.` };
+    const r = await fetch(d.url + "/job?id=" + encodeURIComponent(String(body.id || "")), { signal: AbortSignal.timeout(15000), headers: { "Authorization": "Bearer " + d.cod } });
+    if (r.status === 404) return { text: "", done: true, error: `${NATAN_CHI[body.dove]} si è riavviato mentre rispondeva: riprova.` };
+    if (!r.ok) return { text: "", done: false, error: "", rete: true };
     const j = await r.json();
-    return { text: j.text || "", done: !!j.done, error: j.error || "", modello: j.modello || d.modello || "" };
-  } catch { natanMacCache.t = 0; return { text: "", done: false, error: "", rete: true }; }   // rete momentaneamente giù: il Gestore riprova
+    return { text: j.text || "", done: !!j.done, error: j.error || "", fase: j.fase || "", modello: j.modello || d.modello || "" };
+  } catch { return { text: "", done: false, error: "", rete: true }; }   // rete momentaneamente giù: il Gestore riprova
 }
 
 /* ---------------- pagine del sito su yugosestri.com ----------------
@@ -2336,7 +2345,7 @@ async function pagina(request, env, url) {
 
 /* ---------------- router ---------------- */
 // richieste delicate: al massimo 12 al minuto per ogni connessione
-const DELICATE = /^\/($|prenotazione$|ordine($|\/)|otp\/|gestore\/(login|sblocca|nuovo-codice)$|collab\/|promo\/(follow|social|iscrivi)$|segui$|recensione$|setup$|push\/|natan-(pc|grande)$)/;
+const DELICATE = /^\/($|prenotazione$|ordine($|\/)|otp\/|gestore\/(login|sblocca|nuovo-codice)$|collab\/|promo\/(follow|social|iscrivi)$|segui$|recensione$|setup$|push\/|natan-(pc|mac)$)/;
 export default {
   async fetch(request, env) {
     if (env.TELEGRAM_TOKEN) env = { ...env, TELEGRAM_TOKEN: String(env.TELEGRAM_TOKEN).replace(/\s+/g, "") };
@@ -2369,8 +2378,7 @@ export default {
         if (url.pathname === "/eventi") return json(await eventiPubblici(env));
         if (url.pathname === "/voti") return json(await votiSito(env));
         if (url.pathname === "/pagamenti/stato") { const attivo = PAGAMENTO_ONLINE && pagamentiAttivi(env); return json({ ok: true, attivo, prova: attivo && pagamentiProva(env), metodi: attivo ? await metodiAttivi(env) : [] }); }
-        if (url.pathname === "/natan-pc") return json(await natanPc(env, request, "natan_pc"));
-        if (url.pathname === "/natan-grande") return json(await natanPc(env, request, "natan_grande"));
+        if (url.pathname === "/natan-pc" || url.pathname === "/natan-mac") return json(await natanComputer(env, request, url.pathname.slice(7)));
         if (url.pathname === "/push/chiave") return json({ ok: true, chiave: (await vapid(env)).pub });
         if (LIBRERIE[url.pathname]) return await libreria(url);
         if (sito && env.ASSETS) return await pagina(request, env, url);
@@ -2383,8 +2391,7 @@ export default {
       if (await troppe(env.FRENO, "p|" + ip) || (DELICATE.test(url.pathname) && await troppe(env.FRENO_STRETTO, url.pathname + "|" + ip)))
         return json({ errore: "Troppe richieste: aspetta un minuto e riprova." }, 429);
       if (Number(request.headers.get("Content-Length") || 0) > (url.pathname === "/gestore/natan/chiedi" ? 600000 : 60000)) return json({ errore: "Richiesta troppo grande." }, 413);
-      if (url.pathname === "/natan-pc") return json(await natanPc(env, request, "natan_pc"));
-      if (url.pathname === "/natan-grande") return json(await natanPc(env, request, "natan_grande"));
+      if (url.pathname === "/natan-pc" || url.pathname === "/natan-mac") return json(await natanComputer(env, request, url.pathname.slice(7)));
 
       const letto = await request.json().catch(() => ({})), body = letto && typeof letto === "object" && !Array.isArray(letto) ? letto : {};
       if (url.pathname === "/segui") return json(await segui(env, body));
@@ -2423,7 +2430,7 @@ export default {
       if (url.pathname === "/gestore/natan/stato") return json(await natanStato(env, body));
       if (url.pathname === "/gestore/natan/chiedi") return json(await natanChiedi(env, body));
       if (url.pathname === "/gestore/natan/job") return json(await natanJob(env, body));
-      if (url.pathname === "/gestore/natan/diagnosi") { await gestVerifica(env, body); return json(await natanDiagnosi()); }
+      if (url.pathname === "/gestore/natan/abbina") return json(await natanAbbina(env, body));
       if (url.pathname === "/gestore/nuovo-codice" || url.pathname === "/setup") { // servono solo a chi conosce la password del Gestore
         if (!env.ADMIN_PASSWORD) throw new Errore("Password gestore non impostata su Cloudflare.", 503);
         await gestBloccato(env, ip);

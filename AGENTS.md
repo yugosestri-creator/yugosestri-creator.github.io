@@ -36,8 +36,7 @@ Sono impostati a mano dal proprietario nel pannello Cloudflare del worker (Setti
 - `BREVO_KEY`
 - `MITTENTE`
 - `GOOGLE_SA`
-- `NATAN_MAC_CODICE`
-- `NATAN_PC_KEY`
+- `NATAN_PC_KEY`: chiave del PC fisso per Natan; da questa si ricava anche quella del Mac (`NATAN_MAC_CODICE` non serve più: si può cancellare)
 - `STRIPE_KEY` (non ancora messo): chiave **limitata** di Stripe, accende i pagamenti online. Permessi: Checkout Sessions = scrittura, Charges and Refunds = scrittura.
 
 Non chiedere mai al proprietario di incollarli in chat: se serve cambiarli, li cambia lui su Cloudflare.
@@ -82,7 +81,7 @@ Non chiedere mai al proprietario di incollarli in chat: se serve cambiarli, li c
 - **Promozioni, follower e social:** `/promo/follow`, `/promo/invito`, `/promo/iscrivi`, `/promo/me`, `/promo/premio`, `/promo/social`, `/segui`.
 - **Collaborazioni:** `/collab/verifica` (il cliente scrive il codice creatore nel carrello), `/collab/dati` (pagina `collabora.html`, con password; 8 errori = blocco di 15 minuti).
 - **Gestore:** `/gestore/login`, `/gestore/sblocca` (dopo 5 errori: manda nel gruppo un codice 🔓 valido 10 minuti, solo per quella connessione, e ridà 5 tentativi; tabella `gestore_sblocco`), `/gestore/nuovo-codice`, `/gestore/dati` (tutti i dati), `/gestore/soldi` (incassi del sito e bonifici di Stripe), `/gestore/azione` ({token, azione, ...} → funzione `gestAzione`).
-- **Natan (assistente IA del gestore):** `/gestore/natan/chiedi`, `/gestore/natan/job`, `/gestore/natan/stato`, `/gestore/natan/diagnosi`, `/natan-pc`, `/natan-grande`.
+- **Natan (AI del Gestore, sul Mac e sul PC fisso):** `/gestore/natan/stato` (chi è acceso e percentuale di scaricamento), `/gestore/natan/chiedi`, `/gestore/natan/job`, `/gestore/natan/abbina` (codice di 8 numeri, 15 minuti, una volta sola, per collegare il Mac), `/natan-pc` e `/natan-mac` (i computer dicono il loro indirizzo; `/natan-mac` con `abbina` dà la chiave al Mac).
 - **Telegram e servizio:** `/telegram` (webhook), `/setup`, `/diagnosi`.
 - **Carattere:** `/carattere.woff2` (Inter, scaricato e controllato dal nostro server: i clienti non contattano Google Fonts).
 
@@ -147,7 +146,8 @@ In alternativa, senza toccare i dati veri: si può caricare `telegram-worker.js`
 ## 6. Regole che il proprietario ha chiesto (da rispettare sempre)
 
 - **Mai** scrivere, salvare o chiedere password, token, chiavi o codici di verifica. Password del Gestore, dati di pagamento e impostazioni di sicurezza di Google li gestisce solo lui. I segreti di Cloudflare li inserisce solo lui.
-- **Natan** (assistente IA del gestore):
+- **Natan** (AI del Gestore): gira solo sul Mac e sul PC fisso del proprietario, con Ollama e il programma `natan_pc.py` (PC: `C:\NatanPC`; Mac: `~/NatanYugo`), mai su servizi a pagamento. Tre modi nel Gestore: insieme, solo Mac, solo PC. Riceve solo numeri e informazioni del sito, mai nomi, telefoni o indirizzi. Le chiavi stanno in `config.txt` sui due computer e su Cloudflare: non copiarle.
+- **Vecchio Natan** (l'app che c'era prima sul Mac):
   - la cartella è sul Mac del proprietario: `/Users/kevinalfredocastroreyes/Natan`;
   - **non toccare** le cartelle `data` e `models`;
   - **non copiare** `data/natan.db`: contiene il token di Hugging Face;
