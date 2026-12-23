@@ -910,6 +910,10 @@ async function ordine(env, body, ip) {
    3. quando torna sul sito (o entro un minuto, col controllo automatico) chiediamo a STRIPE se i soldi sono arrivati:
       non ci fidiamo mai di quello che dice il telefono. Solo allora l'ordine diventa vero e arriva nel gruppo Telegram;
    4. se il ristorante annulla un ordine pagato, il rimborso parte da solo. */
+/* 23/12/2026: il ristorante non vuole il pagamento online: si paga al ritiro o alla consegna.
+   Per riaccenderlo basta scrivere «true» qui sotto (la chiave STRIPE_KEY può restare dov'è, su Cloudflare).
+   Da spento non si apre nessun pagamento nuovo; rimborsi e controllo dei pagamenti già aperti continuano a funzionare. */
+const PAGAMENTO_ONLINE = false;
 const chiaveStripe = (env) => String(env.STRIPE_KEY || "").trim();
 const pagamentiAttivi = (env) => /^(sk|rk)_(live|test)_\w+$/.test(chiaveStripe(env));
 const pagamentiProva = (env) => /^(sk|rk)_test_/.test(chiaveStripe(env));
@@ -947,7 +951,7 @@ async function stripe(env, metodo, percorso, dati, unica) {
   return d;
 }
 async function apriPagamento(env, d, body) {
-  if (!pagamentiAttivi(env)) throw new Errore("Il pagamento online non è attivo: puoi pagare alla consegna o al ritiro.", 503);
+  if (!PAGAMENTO_ONLINE || !pagamentiAttivi(env)) throw new Errore("Il pagamento online non è attivo: puoi pagare alla consegna o al ritiro.", 503);
   if (d.tot < 1) throw new Errore("Per questo importo si paga alla consegna o al ritiro.");
   if (Number.isFinite(Number(body.totale)) && Math.abs(Number(body.totale) - d.tot) > 0.009) throw new Errore("Il totale è cambiato: ricarica la pagina e controlla l'ordine prima di pagare.", 409);
   const id = randomToken(), cent = Math.round(d.tot * 100), sito = env.SITO || "https://" + DOMINIO;
@@ -1701,7 +1705,7 @@ async function movimentiStripe(env) {
   return { l, tutto: false };
 }
 async function soldiStripe(env) {
-  if (!pagamentiAttivi(env)) return { attivo: false };
+  if (!PAGAMENTO_ONLINE || !pagamentiAttivi(env)) return { attivo: false };
   if (soldiVisti.d && Date.now() - soldiVisti.t < 60e3) return soldiVisti.d;
   const [B, P, M] = await Promise.allSettled([leggiStripe(env, "/balance"), leggiStripe(env, "/payouts?limit=20"), movimentiStripe(env)]);
   const rotti = [B, P, M].filter((x) => x.status === "rejected").map((x) => x.reason), euroC = (c) => Math.round(c) / 100, eurDi = (l) => (l || []).filter((x) => x.currency === "eur").reduce((a, x) => a + (Number(x.amount) || 0), 0);
@@ -2364,7 +2368,7 @@ export default {
         if (url.pathname === "/otp/stato") return json({ attivo: otpAttivo(env) });
         if (url.pathname === "/eventi") return json(await eventiPubblici(env));
         if (url.pathname === "/voti") return json(await votiSito(env));
-        if (url.pathname === "/pagamenti/stato") return json({ ok: true, attivo: pagamentiAttivi(env), prova: pagamentiProva(env), metodi: pagamentiAttivi(env) ? await metodiAttivi(env) : [] });
+        if (url.pathname === "/pagamenti/stato") { const attivo = PAGAMENTO_ONLINE && pagamentiAttivi(env); return json({ ok: true, attivo, prova: attivo && pagamentiProva(env), metodi: attivo ? await metodiAttivi(env) : [] }); }
         if (url.pathname === "/natan-pc") return json(await natanPc(env, request, "natan_pc"));
         if (url.pathname === "/natan-grande") return json(await natanPc(env, request, "natan_grande"));
         if (url.pathname === "/push/chiave") return json({ ok: true, chiave: (await vapid(env)).pub });
