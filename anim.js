@@ -85,7 +85,7 @@
   }
 
   /* ---------- 4. Comparsa degli elementi mentre scorri ---------- */
-  const REVEAL = ".block, .block h2, .locale h2, .locale-foto img, .riga, .azione, .fam-b, .avviso-rosso, .formula, .dish, .menu-cat h2, .card, .ticket, .bitem, .view-head, .notice, .hours dt, .hours dd, .chip";
+  const REVEAL = ".block, .block h2, .locale h2, .locale-foto img, .riga, .azione, .fam-b, .avviso-rosso, .formula, .menu-cat h2, .card, .ticket, .bitem, .view-head, .notice, .hours dt, .hours dd, .chip";
   let io = null;
   function reveal(scope = document) {
     const els = $$(REVEAL, scope).filter((el) => !el.classList.contains("fx-r"));
@@ -100,7 +100,7 @@
       el.classList.add("fx-r"); io.observe(el);
     });
     // sicurezza: dopo 1,5 s tutto quello che è sullo schermo si vede comunque; il resto si anima quando ci si arriva
-    setTimeout(() => els.forEach((el) => { const r = el.getBoundingClientRect(); if (r.width && r.top < innerHeight) el.classList.add("fx-in"); }), 1500);
+    if (els.length) setTimeout(() => { const ora = els.filter((el) => { if (el.classList.contains("fx-in")) return false; const r = el.getBoundingClientRect(); return r.width && r.top < innerHeight; }); ora.forEach((el) => el.classList.add("fx-in")); }, 1500);
   }
 
   /* ---------- 5. Prezzi che contano fino al valore ---------- */
@@ -141,6 +141,7 @@
 
   /* ---------- 7. Luce dorata che segue il dito sulle schede ---------- */
   document.addEventListener("pointermove", (e) => {
+    if (e.pointerType !== "mouse") return;   // col dito non serve e rallenta
     const card = e.target.closest(".block, .card, .ticket, .bitem"); if (!card) return;
     const r = card.getBoundingClientRect();
     card.style.setProperty("--gx", e.clientX - r.left + "px");
@@ -157,7 +158,7 @@
       bar.style.transform = `scaleX(${max > 0 ? Math.min(1, y / max) : 0})`;
       const photo = $(".block-photo .photo");
       if (photo && !reduce) { const r = photo.getBoundingClientRect(); photo.style.setProperty("--py", ((r.top + r.height / 2 - innerHeight / 2) * -0.06).toFixed(1) + "px"); }
-      const hero = $(".hero"); if (hero && !reduce) hero.style.setProperty("--sy", Math.min(1, y / 400).toFixed(3));
+      if (!reduce) { const sy = Math.min(1, y / 400).toFixed(3); if (sy !== on.sy) { on.sy = sy; const hero = $(".hero"); if (hero && hero.offsetParent) hero.style.setProperty("--sy", sy); } }
       ticking = false;
     };
     window.addEventListener("scroll", () => { if (!ticking) { ticking = true; requestAnimationFrame(on); } }, { passive: true });
@@ -169,30 +170,67 @@
   function views() {
     const tabbar = $(".tabbar");
     const ind = document.createElement("span"); ind.className = "fx-tab-ind"; tabbar?.appendChild(ind);
-    const placeInd = () => {
-      const a = $('.tab[aria-current="page"]'); if (!a || !tabbar) return;
-      const r = a.getBoundingClientRect(), tr = tabbar.getBoundingClientRect();
-      ind.style.width = r.width + "px"; ind.style.transform = `translateX(${r.left - tr.left}px)`; ind.style.opacity = 1;
+    const schede = tabbar ? $$(".tab", tabbar) : [];
+    const placeInd = () => {   // la bolla sta sulla scheda accesa: solo un numero, niente misure (così è sempre fluida)
+      const n = schede.findIndex((t) => t.getAttribute("aria-current") === "page");
+      if (n >= 0) tabbar.style.setProperty("--pos", n);
+      ind.style.opacity = n < 0 ? 0 : 1;
     };
+    if (tabbar) barraDito(tabbar, schede, placeInd);
     $$(".view").forEach((v) => new MutationObserver(() => {
       if (!v.hidden) {
         const posto = ["home", "menu", "prenota", "account"].indexOf(v.id.slice(5));   // la pagina entra dal lato giusto, come nelle app
         v.style.setProperty("--dx", posto < 0 || ultimo < 0 || posto === ultimo ? "0px" : posto > ultimo ? "38px" : "-38px"); ultimo = posto;
-        v.classList.remove("fx-enter"); void v.offsetWidth; v.classList.add("fx-enter");
-        reveal(v); countUp(v); placeInd();
+        // l'animazione riparte da sola quando la pagina torna visibile; il resto si prepara dopo il primo disegno
+        v.classList.add("fx-enter");
+        requestAnimationFrame(() => setTimeout(() => { if (!v.hidden) { reveal(v); countUp(v); } }, 0));
         if (v.id === "view-home") { wavesResize(); }
       }
     }).observe(v, { attributes: true, attributeFilter: ["hidden"] }));
     new MutationObserver(placeInd).observe(tabbar, { subtree: true, attributes: true, attributeFilter: ["aria-current"] });
-    window.addEventListener("resize", placeInd);
-    setTimeout(placeInd, 50);
+    placeInd();
+  }
+
+  /* Il dito che scorre sulla barra: la bolla lo segue, le icone si ingrandiscono quando ci passa sotto; si apre la sezione dove lo alzi */
+  function barraDito(bar, schede, aPosto) {
+    let id = null, x0 = 0, mosso = false, larg = 1, sin = 0, pos = 0, raf = 0, sotto = -1, fermo = 0;
+    const disegna = () => {
+      raf = 0; bar.style.setProperty("--pos", pos.toFixed(3));
+      schede.forEach((t, i) => { const z = Math.max(0, 1 - Math.abs(i - pos) / 1.25); t.style.setProperty("--z", (z * z * (3 - 2 * z)).toFixed(3)); });
+      const n = Math.max(0, Math.min(schede.length - 1, Math.round(pos)));
+      if (n !== sotto) { sotto = n; schede.forEach((t, i) => t.classList.toggle("sotto", i === n)); if (navigator.vibrate) try { navigator.vibrate(7); } catch { /* ok */ } }
+    };
+    bar.addEventListener("dragstart", (e) => e.preventDefault());
+    bar.addEventListener("contextmenu", (e) => { if (mosso) e.preventDefault(); });
+    bar.addEventListener("pointerdown", (e) => {
+      if (!e.isPrimary || (e.pointerType === "mouse" && e.button)) return;
+      const r = bar.getBoundingClientRect(); id = e.pointerId; x0 = e.clientX; mosso = false; sin = r.left + 4; larg = (r.width - 8) / schede.length;
+    });
+    bar.addEventListener("pointermove", (e) => {
+      if (e.pointerId !== id) return;
+      if (!mosso) { if (Math.abs(e.clientX - x0) < 8) return; mosso = true; sotto = -1; try { bar.setPointerCapture(id); } catch { /* ok */ } bar.classList.add("dito"); }
+      pos = Math.max(-0.14, Math.min(schede.length - 0.86, (e.clientX - sin) / larg - 0.5));
+      if (!raf) raf = requestAnimationFrame(disegna);
+    });
+    const fine = (e) => {
+      if (e.pointerId !== id) return;
+      id = null; if (!mosso) return;
+      mosso = false; fermo = Date.now() + 350; if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      bar.classList.remove("dito"); schede.forEach((t) => { t.classList.remove("sotto"); t.style.removeProperty("--z"); });
+      const t = e.type === "pointerup" ? schede[Math.max(0, Math.min(schede.length - 1, Math.round(pos)))] : null;
+      if (t && t.getAttribute("aria-current") !== "page" && window.yugoVai) window.yugoVai(t.dataset.go);
+      requestAnimationFrame(aPosto);
+    };
+    bar.addEventListener("pointerup", fine); bar.addEventListener("pointercancel", fine);
+    bar.addEventListener("click", (e) => { if (Date.now() < fermo) { e.preventDefault(); e.stopPropagation(); } }, true);   // il dito che si alza non deve valere anche come tocco
   }
 
   /* ---------- 10. Contenuti nuovi (menu, prenotazione, account) ---------- */
   function watchContent() {
     ["#menu-list", "#book-area", "#account-area", "#menu-family", "#menu-chips"].forEach((sel) => {
       const el = $(sel); if (!el) return;
-      new MutationObserver(() => { reveal(el); countUp(el); if (sel === "#book-area" && $(".ticket", el)) celebrate($(".ticket", el)); })
+      let pend = false;
+      new MutationObserver(() => { if (pend) return; pend = true; requestAnimationFrame(() => { pend = false; if (el.closest("[hidden]")) return; reveal(el); countUp(el); if (sel === "#book-area" && $(".ticket", el)) celebrate($(".ticket", el)); }); })
         .observe(el, { childList: true, subtree: true });
     });
     // numero di persone che "salta" quando cambia
@@ -248,6 +286,7 @@
   /* ---------- 14. Ordine inviato: lo scooter parte con il sacchetto ---------- */
   function ordineInviato(box) {
     if (box.dataset.fx) return; box.dataset.fx = "1";
+    if ($("[data-viaggio]", box)) return;   // c'è già la scena grande del viaggio (viaggio.js)
     const wrap = document.createElement("div"); wrap.className = "fx-ride-wrap"; wrap.innerHTML = SVG_SCOOTER;
     box.prepend(wrap);
     if (reduce) return;

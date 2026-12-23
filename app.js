@@ -649,18 +649,29 @@ async function renderLanding(code) {
 /* ------------------------------------------------------------------ */
 const VIEWS = ["home", "menu", "prenota", "promo", "account", "invito"];
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
-let vistaOra = "home";
+let vistaOra = "home", ultimoGiro = 0;
+/* Dito sulla barra in basso: la scheda si accende subito, la pagina si disegna un attimo dopo.
+   Se si cambia in fretta si disegna solo l'ultima: così il telefono non resta indietro */
+const schedaDi = (view) => (view === "promo" || view === "invito" ? "account" : view === "ordina" && !ORD ? "menu" : view);
+function accendiScheda(view) {
+  $$(".tab").forEach((t) => { const si = t.dataset.go === schedaDi(view); if (si !== (t.getAttribute("aria-current") === "page")) { if (si) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current"); } });
+}
+function vaiScheda(view) {
+  const mio = ++ultimoGiro; let fatto = false;
+  accendiScheda(view); vistaOra = view === "ordina" && !ORD ? "menu" : view;
+  const via = () => { if (fatto || mio !== ultimoGiro) return; fatto = true; go(view); };
+  requestAnimationFrame(() => setTimeout(via, 0)); setTimeout(via, 120);
+}
 function go(view, push = true) {
+  ultimoGiro++;
   /* «Menu» = menu del ristorante · «Ordina» = menu da casa, già pronto per ordinare */
   const daCasa = view === "ordina" && !!ORD;
   if (view === "ordina" || view === "menu") { cambiaModo(daCasa ? "casa" : "ristorante"); view = "menu"; }
   const allaPromo = view === "promo"; if (allaPromo) view = "account";
   if (!VIEWS.includes(view)) view = "home";
-  VIEWS.forEach((v) => { $("#view-" + v).hidden = v !== view; });
-  document.querySelectorAll(".tab").forEach((t) => t.toggleAttribute("aria-current", false));
-  const active = document.querySelector(`.tab[data-go="${daCasa ? "ordina" : view}"]`);
-  if (active) active.setAttribute("aria-current", "page");
-  if (view === "prenota") renderBooking();
+  VIEWS.forEach((v) => { const el = $("#view-" + v); if (el.hidden !== (v !== view)) el.hidden = v !== view; });
+  accendiScheda(daCasa ? "ordina" : view);
+  if (view === "prenota") renderBooking(true);
   if (view === "account") renderAccount();
   if (view === "account" || view === "promo") renderInvite();
   if (view === "home") { requestAnimationFrame(drawWaves); disegnaTracker(); }
@@ -674,7 +685,7 @@ document.addEventListener("click", (e) => {
   const a = e.target.closest("[data-go]");
   if (!a) return;
   e.preventDefault();
-  go(a.dataset.go);
+  if (a.classList.contains("tab")) vaiScheda(a.dataset.go); else go(a.dataset.go);
 });
 
 /* Tasto «indietro» di Android e gesto di ritorno dell'iPhone: prima chiude la finestra aperta (carrello, consigli…),
@@ -683,14 +694,15 @@ const CHIUDI = "[data-close], [data-x], [data-natan-close], [data-rec='x'], [dat
 const finestraAperta = () => $$(".sheet, .tour").filter((f) => !f.hidden && f.querySelector(CHIUDI)).pop();
 let livello = 0, partenza = null;
 try { livello = (history.state && history.state.yugo) || 0; partenza = (history.state && history.state.da) || null; } catch { /* frame senza history */ }
-document.addEventListener("click", (e) => {
-  if (!e.isTrusted) return;
+const segnaPasso = () => {
   if (partenza === null) partenza = vistaOra;
   setTimeout(() => {
     const serve = finestraAperta() ? 2 : vistaOra !== partenza ? 1 : 0;
     if (serve > livello) { livello = serve; try { history.pushState({ yugo: serve, da: partenza }, ""); } catch { /* ok */ } }
   }, 60);
-}, true);
+};
+document.addEventListener("click", (e) => { if (e.isTrusted) segnaPasso(); }, true);
+window.yugoVai = (view) => { segnaPasso(); vaiScheda(view); };   // la usa anim.js quando si scorre il dito sulla barra
 window.addEventListener("popstate", (e) => {
   const prima = livello; livello = (e.state && e.state.yugo) || 0;
   const f = finestraAperta();
@@ -1210,6 +1222,12 @@ function faseOrdine(o) {
   if (now >= slot - 35 * 60000) return 1;
   return 0;
 }
+/* La scena del viaggio (ristorante → motorino → casa) sta in viaggio.js e si scarica solo se c'è un ordine */
+function montaViaggi(dove, tutto) {
+  dove.querySelectorAll("[data-viaggio]").forEach((h) => import("./viaggio.js?v=87").then((m) => { if (h.isConnected && !h.firstChild) m.viaggio(h, Number(h.dataset.viaggio), tutto, h.dataset.modo); }).catch(() => {}));
+}
+/* Riscrive un pezzo di pagina solo se è cambiato davvero: così le animazioni non ripartono ogni minuto */
+function scrivi(el, html, tutto) { if (el.__h === html) return; el.__h = html; el.innerHTML = html; montaViaggi(el, tutto); }
 function trackerHTML(o) {
   const f = faseOrdine(o), casa = o.modo === "consegna";
   const inizio = new Date(slotMs(o) - 35 * 60000), hhmm = `${pad(inizio.getHours())}:${pad(inizio.getMinutes())}`;
@@ -1224,7 +1242,7 @@ function trackerHTML(o) {
     : "Ci dispiace! Lo chef oggi non riesce a prepararlo per quell'orario. Puoi rifarlo con un altro orario oppure chiamarci."] : testi[f];
   const passi = ["Ricevuto", "In preparazione", casa ? "In viaggio" : "Pronto"];
   return `<div class="trk${f < 0 ? " trk-no" : ""}" data-fase="${f}">
-    <div class="trk-anim">${ANIM_TRK[anim]}</div>
+    ${f < 0 ? `<div class="trk-anim">${ANIM_TRK[anim]}</div>` : `<div class="trk-scena" data-viaggio="${f}" data-modo="${casa ? "consegna" : "ritiro"}"></div>`}
     <p class="trk-num">Ordine n. ${esc(o.numero)} · ${casa ? "consegna" : "ritiro"} alle ${esc(o.ora)}</p>
     <h3 class="trk-tit">${esc(tit)}</h3>
     <p class="trk-sub">${esc(sub)}</p>
@@ -1288,12 +1306,12 @@ function disegnaTracker() {
   const o = ultimoOrdine(), home = $("#home-ordine");
   if (home) {
     home.hidden = !o;
-    home.innerHTML = o ? `<article class="block trk-card"><h2>Il tuo ordine</h2>${trackerHTML(o)}
+    scrivi(home, o ? `<article class="block trk-card"><h2>Il tuo ordine</h2>${trackerHTML(o)}
       ${o.cosa && o.cosa.length ? `<p class="hint trk-cosa">${o.cosa.map(esc).join(" · ")}</p>` : ""}
-      <div class="trk-azioni">${o.righe ? `<button type="button" class="btn btn-ghost btn-sm" data-scontrino>🧾 Scontrino</button>` : ""}${o.stato === "annullata_ristorante" ? "" : `<a class="btn btn-ghost btn-sm" href="tel:${esc((R.telefono || "").replace(/[^\d+]/g, ""))}">Chiama il ristorante</a>`}</div></article>` : "";
+      <div class="trk-azioni">${o.righe ? `<button type="button" class="btn btn-ghost btn-sm" data-scontrino>🧾 Scontrino</button>` : ""}${o.stato === "annullata_ristorante" ? "" : `<a class="btn btn-ghost btn-sm" href="tel:${esc((R.telefono || "").replace(/[^\d+]/g, ""))}">Chiama il ristorante</a>`}</div></article>` : "");
     const bs = home.querySelector("[data-scontrino]"); if (bs) bs.onclick = () => apriScontrino(o);
   }
-  document.querySelectorAll("#ord-body .trk-host").forEach((h) => { if (o) h.innerHTML = trackerHTML(o); });
+  document.querySelectorAll("#ord-body .trk-host").forEach((h) => { if (o) scrivi(h, trackerHTML(o)); });
 }
 let statoChiesto = 0;
 function aggiornaStatoOrdine() {
@@ -1614,8 +1632,8 @@ function ordineFatto(res, o) {
   $("#ord-body").innerHTML = `<div class="ord-ok">
     <p class="cs-kicker">Ordine n. ${esc(res.numero)} inviato</p><h2 id="ord-title">Grazie ${esc(primo)}!</h2>
     ${res.pagato ? `<p class="ord-risparmio">✅ Pagamento riuscito: € ${euro(res.pagato)}</p>` : ""}${res.prova ? `<p class="hint"><b>🧪 PROVA: nessun pagamento vero.</b></p>` : ""}
+    <div class="trk-host"></div>
     ${scontrinoHTML(traccia, true)}
-    <div class="trk-host">${trackerHTML(traccia)}</div>
     <p class="muted">Se c'è un problema ti chiamiamo al ${esc(o.telefono)}.</p>
     <p class="hint">Puoi seguire l'ordine anche dalla home.</p>
     ${res.sconto ? `<p class="ord-risparmio">🎉 Sconto del ${res.sconto.perc}% applicato: hai risparmiato € ${euro(res.sconto.meno)}.</p>` : ""}
@@ -1623,6 +1641,8 @@ function ordineFatto(res, o) {
     <p class="hint">Per modifiche chiama il ${esc(R.telefono || "")}.</p>
     ${bottoneNotifiche()}
     <button class="btn btn-block" type="button" data-close>Chiudi</button></div>`;
+  scrivi($("#ord-body .trk-host"), trackerHTML(traccia), true);
+  const foglio = $("#carrello .sheet-card"); if (foglio) foglio.scrollTop = 0;   // si riparte dall'alto: si vede subito il viaggio dell'ordine
   disegnaTracker();
 }
 /* Ritorno dalla pagina di pagamento. Chiediamo sempre al server se i soldi sono arrivati: l'indirizzo della pagina non basta.
@@ -1664,16 +1684,24 @@ function ridisegnaQta() {
 function renderMenu() {
   const chips = $("#menu-chips");
   let cats = [];
+  /* Il menu si disegna a pezzi: subito le prime categorie, il resto un attimo dopo. Così la pagina si apre all'istante anche sui telefoni lenti */
+  let disegno = 0;
   const draw = (sel) => {
-    const shop = !!ORD && MODO === "casa";
-    $("#menu-list").classList.toggle("shop", shop);
-    $("#menu-list").innerHTML = cats.map((c, i) => (sel === "all" || String(i) === sel) ? `
+    const shop = !!ORD && MODO === "casa", lista = $("#menu-list"), mio = ++disegno;
+    lista.classList.toggle("shop", shop);
+    const una = (c, i) => `
       <section class="menu-cat"><h2>${esc(c.categoria)}</h2>
         ${c.piatti.map((p, j) => c.extra ? `<div class="dish">${p.n != null ? `<span class="dish-n">${esc(p.n)}</span>` : `<span></span>`}<span class="dish-name">${esc(pul(p.nome))}</span><span class="dish-price">${p.prezzo != null ? "€ " + euro(p.prezzo) : ""}</span>${p.desc ? `<span class="dish-sub">${esc(pul(p.desc))}</span>` : ""}</div>` : `<div class="dish${p.desc ? " has-desc" : ""}">${p.n != null ? `<span class="dish-n">${esc(p.n)}</span>` : `<span></span>`}<span class="dish-name">${esc(pul(p.nome))}${stella(p)}${p.max1 ? `<small class="dish-max">max 1 a persona</small>` : ""}${allergeniRiga(p)}</span><span class="dish-price">${p.prezzo != null && !famAtt() ? "€ " + euro(p.prezzo) : ""}</span>${shop && p.prezzo != null ? qtyHTML(p) : ""}${p.desc ? `<button type="button" class="dish-more" aria-expanded="false" aria-controls="dd-${i}-${j}"><span>Ingredienti</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div class="dish-desc" id="dd-${i}-${j}"><div>${esc(pul(p.desc))}</div></div>` : ""}</div>`).join("")}
-      </section>` : "").join("");
-    // ricorda il piatto di ogni riga, serve al carrello
-    const flat = []; cats.forEach((c, i) => { if (sel === "all" || String(i) === sel) c.piatti.forEach((p) => flat.push(p)); });
-    document.querySelectorAll("#menu-list .dish").forEach((el, i) => { el.__p = flat[i]; });
+      </section>`;
+    const coda = cats.map((c, i) => i).filter((i) => sel === "all" || String(i) === sel);
+    const pezzo = (minimo) => {   // disegna le prossime categorie finché ci sono almeno «minimo» piatti
+      const l = []; let n = 0; while (coda.length && n < minimo) { const i = coda.shift(); l.push(i); n += cats[i].piatti.length; }
+      const prima = lista.childElementCount; lista.insertAdjacentHTML("beforeend", l.map((i) => una(cats[i], i)).join(""));
+      l.forEach((i, q) => lista.children[prima + q].querySelectorAll(".dish").forEach((el, j) => { el.__p = cats[i].piatti[j]; }));   // ogni riga ricorda il suo piatto: serve al carrello
+    };
+    lista.textContent = ""; pezzo(12);
+    const avanti = () => { if (mio !== disegno || !coda.length) return; pezzo(14); setTimeout(avanti, 30); };
+    setTimeout(avanti, 420);
     aggiornaBarra();
   };
   menuReset = () => {
@@ -1894,8 +1922,12 @@ function needLogin(area, msg) {
     </div>`;
 }
 
-function renderBooking() {
+let bookFirma = "";
+function renderBooking(seServe) {
   const area = $("#book-area");
+  const firma = [user && user.uid, user && user.verified, user === undefined, !!lastBooking, !!backend, isoDate(new Date()), Math.floor(Date.now() / 300000)].join("|");
+  if (seServe === true && firma === bookFirma && $("#book-form") && !$("#b-submit").textContent.includes("…")) return;
+  bookFirma = firma;
   if (!backend) { area.innerHTML = `<p class="muted">Caricamento…</p>`; return; }
   if (lastBooking) return renderConfirmation(area, lastBooking);
   if (user === undefined) { area.innerHTML = `<p class="muted">Caricamento…</p>`; return; }
