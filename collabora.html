@@ -2,6 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="utf-8">
+<script src="dominio.js?v=85"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Collaborazione · Yugo</title>
 <meta name="robots" content="noindex, nofollow">
@@ -46,7 +47,7 @@
   <div id="app"></div>
 </div>
 <script>
-const WORKER = "https://yugo-bot.yugosestri.workers.dev";
+const WORKER = /(^|\.)yugosestri\.com$/.test(location.hostname) ? location.origin : "https://yugo-bot.yugosestri.workers.dev";
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const euro = (n) => "€ " + (Number(n) || 0).toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
