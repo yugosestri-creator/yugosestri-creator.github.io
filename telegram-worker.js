@@ -761,17 +761,25 @@ const pagamentiAttivi = (env) => /^(sk|rk)_(live|test)_\w+$/.test(chiaveStripe(e
 const pagamentiProva = (env) => /^(sk|rk)_test_/.test(chiaveStripe(env));
 const PAGA_MINUTI = 20; // dopo 20 minuti (o quando manca poco all'orario scelto) la pagina di pagamento si chiude
 const LINGUE_STRIPE = ["it", "en", "fr", "de", "es", "zh", "ja"];
-let senzaPaypal = 0;   // se PayPal non è attivo su Stripe riproviamo ogni 10 minuti, intanto solo carte
-/* Il sito scrive «PayPal» solo se su Stripe è davvero acceso: ce lo ricordiamo dall'ultimo pagamento aperto */
-let paypalVisto = { si: false, t: 0 };
-async function paypalAttivo(env) {
-  if (Date.now() - paypalVisto.t > 5 * 60e3) paypalVisto = { si: ((await env.DB.prepare("SELECT valore FROM chiavi WHERE nome = 'paypal'").first().catch(() => null)) || {}).valore === "si", t: Date.now() };
-  return paypalVisto.si;
+/* Modi di pagare che proviamo a offrire sulla pagina di Stripe: «card» comprende anche Apple Pay e Google Pay.
+   Se su Stripe uno è spento (Impostazioni → Pagamenti → Metodi di pagamento) lo togliamo da soli e lo riproviamo dopo 10 minuti.
+   Il sito scrive solo quelli che funzionano davvero: ce li ricordiamo dall'ultimo pagamento aperto */
+const METODI = ["card", "paypal", "satispay", "revolut_pay", "amazon_pay"];
+const metodiSpenti = {};
+const chiaveMetodi = (env) => pagamentiProva(env) ? "metodi_prova" : "metodi";
+let metodiVisti = { l: ["card"], t: 0 };
+async function metodiAttivi(env) {
+  if (Date.now() - metodiVisti.t > 5 * 60e3) {
+    const r = await env.DB.prepare("SELECT valore FROM chiavi WHERE nome = ?").bind(chiaveMetodi(env)).first().catch(() => null);
+    const l = String((r && r.valore) || "").split(",");
+    metodiVisti = { l: METODI.filter((m) => m === "card" || l.includes(m)), t: Date.now() };
+  }
+  return metodiVisti.l;
 }
-async function segnaPaypal(env, si) {
-  if ((await paypalAttivo(env)) === si) return;
-  paypalVisto = { si, t: Date.now() };
-  await env.DB.prepare("INSERT INTO chiavi (nome, valore) VALUES ('paypal', ?1) ON CONFLICT(nome) DO UPDATE SET valore = ?1").bind(si ? "si" : "no").run().catch(() => {});
+async function segnaMetodi(env, l) {
+  if ((await metodiAttivi(env)).join() === l.join()) return;
+  metodiVisti = { l, t: Date.now() };
+  await env.DB.prepare("INSERT INTO chiavi (nome, valore) VALUES (?1, ?2) ON CONFLICT(nome) DO UPDATE SET valore = ?2").bind(chiaveMetodi(env), l.join(",")).run().catch(() => {});
 }
 async function stripe(env, metodo, percorso, dati, unica) {
   const r = await fetch((env.STRIPE_API || "https://api.stripe.com/v1") + percorso, {
@@ -801,11 +809,16 @@ async function apriPagamento(env, d, body) {
     success_url: `${sito}/?pagato=${id}#home`, cancel_url: `${sito}/?nonpagato=${id}#ordina`,
     ...(d.u.email ? { customer_email: d.u.email } : {})
   };
-  let s = null;
-  for (const metodi of senzaPaypal > Date.now() ? [["card"]] : [["card", "paypal"], ["card"]]) {
-    try { s = await stripe(env, "POST", "/checkout/sessions", { ...dati, ...Object.fromEntries(metodi.map((m, i) => [`payment_method_types[${i}]`, m])) }, `apri-${id}-${metodi.length}`); if (metodi.length > 1) await segnaPaypal(env, true); break; }
-    catch (e) {
-      if (metodi.length > 1 && /paypal|payment method type/i.test(e.message)) { senzaPaypal = Date.now() + 10 * 60e3; await segnaPaypal(env, false); continue; }
+  let s = null, metodi = METODI.filter((m) => m === "card" || !(metodiSpenti[m] > Date.now()));
+  while (!s) {
+    try {
+      s = await stripe(env, "POST", "/checkout/sessions", { ...dati, ...Object.fromEntries(metodi.map((m, i) => [`payment_method_types[${i}]`, m])) }, `apri-${id}-${metodi.join("-")}`);
+      await segnaMetodi(env, metodi);
+    } catch (e) {
+      // Stripe dice quale metodo è spento ("…provided: paypal is invalid"): togliamo solo quello. Se non si capisce, restano le carte
+      const detti = metodi.filter((m) => m !== "card" && new RegExp(`\\b${m}\\b`, "i").test(e.message));
+      const via = detti.length ? detti : /payment.?method.?type/i.test(e.message) ? metodi.filter((m) => m !== "card") : [];
+      if (via.length) { for (const m of via) metodiSpenti[m] = Date.now() + 10 * 60e3; metodi = metodi.filter((m) => !via.includes(m)); continue; }
       await registra(env, "💳 apertura pagamento", false, e.message);
       break;
     }
@@ -1959,7 +1972,7 @@ export default {
         if (url.pathname === "/diagnosi") return json(await diagnosi(env));
         if (url.pathname === "/otp/stato") return json({ attivo: otpAttivo(env) });
         if (url.pathname === "/eventi") return json(await eventiPubblici(env));
-        if (url.pathname === "/pagamenti/stato") return json({ ok: true, attivo: pagamentiAttivi(env), prova: pagamentiProva(env), paypal: pagamentiAttivi(env) && await paypalAttivo(env) });
+        if (url.pathname === "/pagamenti/stato") return json({ ok: true, attivo: pagamentiAttivi(env), prova: pagamentiProva(env), metodi: pagamentiAttivi(env) ? await metodiAttivi(env) : [] });
         if (url.pathname === "/natan-pc") return json(await natanPc(env, request, "natan_pc"));
         if (url.pathname === "/natan-diagnosi") return json(await natanDiagnosi());
         if (url.pathname === "/natan-grande") return json(await natanPc(env, request, "natan_grande"));
