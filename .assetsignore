@@ -1,0 +1,15 @@
+# File che NON devono finire sul sito pubblico
+.git
+.github
+.gitignore
+.wrangler
+.dev.vars
+node_modules
+.assetsignore
+.DS_Store
+telegram-worker.js
+finestra.js
+wrangler.jsonc
+AGENTS.md
+LEGGIMI.md
+dati
