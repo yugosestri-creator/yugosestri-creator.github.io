@@ -2,6 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="utf-8">
+<script src="dominio.js?v=85"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Gestore · Yugo</title>
 <meta name="robots" content="noindex, nofollow">
@@ -149,9 +150,9 @@
 <body>
 <div id="app"></div>
 <div class="toast" id="toast"></div>
-<script src="config.js?v=44"></script>
+<script src="config.js?v=85"></script>
 <script>
-const WORKER = "https://yugo-bot.yugosestri.workers.dev";
+const WORKER = /(^|\.)yugosestri\.com$/.test(location.hostname) ? location.origin : "https://yugo-bot.yugosestri.workers.dev";
 const $ = (q) => document.querySelector(q);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const toast = (m) => { const t = $("#toast"); t.textContent = m; t.classList.add("on"); clearTimeout(toast._); toast._ = setTimeout(() => t.classList.remove("on"), 2500); };
@@ -181,7 +182,7 @@ async function azione(az, p = {}) {
   if (inCorso) return;
   inCorso = true;
   document.querySelectorAll("main button").forEach((b) => { b.disabled = true; });
-  try { await api("/gestore/azione", { token: sessione.token, azione: az, ...p }); toast("Fatto"); }
+  try { const r = await api("/gestore/azione", { token: sessione.token, azione: az, ...p }); toast(r.messaggio || "Fatto"); }
   catch (e) { if (e.status === 401) { logout(); toast("Accesso scaduto."); } else toast(e.message); }
   finally { inCorso = false; await carica(); }
 }
@@ -326,14 +327,15 @@ function righeOrdine(o) {
 function cardOrdine(o) {
   const d = dataOrd(o), off = o.stato === "annullata_ristorante", old = passato(d, o.ora), casa = o.modo === "consegna";
   return `
-    <div class="card${old || off ? " past" : ""}" data-o="${o.id}">
+    <div class="card${old || off ? " past" : ""}" data-o="${o.id}"${o.pagato ? ` data-pagato="${esc(euroG(o.pagato))}"` : ""}>
       <h3>${casa ? "🛵" : "🥡"} #${o.id} · ${d && d !== iso(new Date()) ? `<span class="tag ${old ? "blu" : "att"}">${esc(fmtDay(d))}</span> ` : ""}${esc(o.ora || "")} · ${euroG(o.totale)}${casa && o.stato !== "annullata_ristorante" ? " + consegna" : ""}
-        ${off ? '<span class="tag off">Annullato</span>' : old ? '<span class="tag blu">Passato</span>' : ""}</h3>
+        ${off ? '<span class="tag off">Annullato</span>' : old ? '<span class="tag blu">Passato</span>' : ""}
+        ${o.pagato ? (off ? `<span class="tag ${o.rimborso ? "blu" : "off"}">${o.rimborso ? "💳 Rimborsato" : "⚠️ Da rimborsare su Stripe"}</span>` : '<span class="tag ok">💳 Già pagato online</span>') : ""}</h3>
       <p class="meta"><b>${o.modo ? (casa ? "Consegna" : "Ritiro") : ""}</b>${casa && (o.indirizzo || o.zona) ? ` · 📍 ${esc(o.indirizzo || "")}${o.zona ? " (" + esc(o.zona) + ")" : ""}` : ""}</p>
       <p class="meta">${esc(o.nome || "")} · ${esc(o.telefono || "")}${o.email ? " · " + esc(o.email) : " · senza account"}${o.sconto ? ` · 🎉 sconto ${esc(o.sconto)}` : ""}</p>
       ${righeOrdine(o)}
       ${o.note ? `<p class="nota">📝 ${esc(o.note)}</p>` : ""}
-      ${casa && !off ? `<p class="meta">🛵 Consegna: <b>da chiedere al cliente alla consegna</b> (€ 1 fino a 2,5 km · € 2,50 fino a 4 km · € 3,50 fino a 8 km · € 5 fino a 12,5 km)</p>` : ""}
+      ${casa && !off ? `<p class="meta">🛵 Consegna: <b>da chiedere al cliente alla consegna</b>${o.pagato ? " (i piatti sono già pagati)" : ""} (€ 1 fino a 2,5 km · € 2,50 fino a 4 km · € 3,50 fino a 8 km · € 5 fino a 12,5 km)</p>` : ""}
       <div class="row">
         ${!old && !off ? `<button class="b" data-a="cambia">Cambia orario</button>
         <button class="b err" data-a="annulla">Annulla</button>` : ""}
@@ -357,7 +359,7 @@ function bindOrdini() {
       azione("ordine-annulla", { id });
     });
     c.querySelector('[data-a="annulla"]')?.addEventListener("click", async () => {
-      if (!confirm(`Annullare l'ordine #${id}? Il cliente riceve una notifica.`)) return;
+      if (!confirm(`Annullare l'ordine #${id}? Il cliente riceve una notifica${c.dataset.pagato ? ` e il rimborso di ${c.dataset.pagato} parte da solo` : ""}.`)) return;
       azione("ordine-annulla", { id });
     });
     c.querySelector('[data-a="cambia"]')?.addEventListener("click", () => {
@@ -869,7 +871,7 @@ function ntContesto() {
   if (R.ordini) r.push(`Consegna (costo in base ai km in auto, calcolati dall'indirizzo): ${(R.ordini.zone || []).map((z) => `${z.nome}${z.info ? " (" + z.info + ")" : ""} € ${z.costo}${z.noOre ? " (non nelle ore di punta " + z.noOre.map((x) => x.join("–")).join(" e ") + ")" : ""}`).join(", ")}; minimo € ${R.ordini.minimo}; anche su Just Eat.`);
   const cats = (R.menu || []).map((c) => { const p = c.piatti.map((x) => x.prezzo).filter((x) => x != null); return `${c.categoria} (${c.piatti.length} piatti, € ${Math.min(...p)}–${Math.max(...p)})`; });
   r.push(`Menu: ${cats.join("; ")}.`);
-  r.push(`SITO: pagine Home (offerte, social, invita amici), Menu (asporto o al ristorante, filtri, quiz «Non sai cosa prendere?»), Ordina (asporto/consegna senza account, si paga alla consegna), Prenota (nome e telefono, pulsanti giorno e ora), Account (ordini, carta fedeltà, invita amici con codice sconto), assistente Natan a pulsanti. 7 lingue. Foto dei piatti: quasi nessuna (solo 1). Indirizzo ESATTO del sito: https://yugosestri-creator.github.io (scrivilo sempre così, senza «www»; NON esiste yugo.it né altri domini). NON esiste un'app da scaricare negli store: il sito si può solo «aggiungere alla schermata Home» del telefono. Il quiz «Non sai cosa prendere?» e Natan a pulsanti ci sono già: non proporli come novità. ESISTE già lo sconto del 10% sul primo ordine fatto dal sito (calcolato in automatico; sul sito è pubblicizzato dall'11 al 22 novembre 2026${oggi >= "2026-11-19" && oggi <= "2026-11-22" ? ": SCADE A BREVE" : ""}) e il buono fedeltà per chi ha già ordinato: sono veri, non dire che sono inventati. Dopo l'ordine il cliente vede uno scontrino riepilogativo con tutti i piatti e il totale.`);
+  r.push(`SITO: pagine Home (offerte, social, invita amici), Menu (asporto o al ristorante, filtri, quiz «Non sai cosa prendere?»), Ordina (asporto/consegna senza account, si paga alla consegna), Prenota (nome e telefono, pulsanti giorno e ora), Account (ordini, carta fedeltà, invita amici con codice sconto), assistente Natan a pulsanti. 7 lingue. Foto dei piatti: quasi nessuna (solo 1). Indirizzo ESATTO del sito: https://yugosestri.com (scrivilo sempre così, senza «www»; NON esiste yugo.it né altri domini). NON esiste un'app da scaricare negli store: il sito si può solo «aggiungere alla schermata Home» del telefono. Il quiz «Non sai cosa prendere?» e Natan a pulsanti ci sono già: non proporli come novità. ESISTE già lo sconto del 10% sul primo ordine fatto dal sito (calcolato in automatico; sul sito è pubblicizzato dall'11 al 22 novembre 2026${oggi >= "2026-11-19" && oggi <= "2026-11-22" ? ": SCADE A BREVE" : ""}) e il buono fedeltà per chi ha già ordinato: sono veri, non dire che sono inventati. Dopo l'ordine il cliente vede uno scontrino riepilogativo con tutti i piatti e il totale.`);
   const scad = (al) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(al || "")) return ""; const g = Math.round((new Date(al + "T12:00:00") - new Date(oggi + "T12:00:00")) / 864e5); return g < 0 ? " (GIÀ SCADUTA)" : g === 0 ? " (SCADE OGGI)" : g === 1 ? " (SCADE DOMANI)" : g <= 3 ? ` (SCADE TRA ${g} GIORNI)` : ` (scade tra ${g} giorni)`; };
   const ev = (dati.eventi || []).map((e) => `${e.nome}${e.descrizione ? " (" + String(e.descrizione).slice(0, 160) + ")" : ""} dal ${e.dal} al ${e.al}${scad(e.al)}${e.sconto ? ", sconto " + e.sconto : ""}`);
   r.push(`OFFERTE ATTIVE (sono le UNICHE: non esistono altri sconti oltre a queste; se ne proponi una nuova, scrivi chiaramente che è un'idea nuova da attivare): ${ev.length ? ev.join(" | ") : "nessuna"}.`);
@@ -906,7 +908,7 @@ function ntContesto() {
 }
 const NT_ISTRUZIONI = `Sei Natan e fai il consulente di marketing per Yugo, il ristorante di sushi di Kevin a Sestri Levante. Kevin ti manda i dati veri del ristorante e del sito (visite, ordini, prenotazioni, menu, offerte) e una domanda.
 Regole:
-- Non inventare canali che non esistono (per esempio un'app da scaricare, un altro sito, WhatsApp, un numero diverso). I canali veri sono solo: il sito https://yugosestri-creator.github.io (pulsanti Ordina e Prenota; è l'UNICO indirizzo: scrivilo esattamente così, senza «www», e non scriverne altri), il telefono del ristorante, Just Eat, Instagram, TikTok e Facebook.
+- Non inventare canali che non esistono (per esempio un'app da scaricare, un altro sito, WhatsApp, un numero diverso). I canali veri sono solo: il sito https://yugosestri.com (pulsanti Ordina e Prenota; è l'UNICO indirizzo: scrivilo esattamente così, senza «www», e non scriverne altri), il telefono del ristorante, Just Eat, Instagram, TikTok e Facebook.
 - Usa solo i dati forniti: non inventare piatti, prezzi, offerte, domini, app o numeri. Per i giorni usa i nomi già scritti nei dati (non calcolare tu il giorno della settimana). Un post normale su Instagram o TikTok costa 0 €; solo le sponsorizzate costano.
 - Usa solo i dati forniti: non inventare piatti, prezzi o numeri. Se un piatto o un dato non è nei DATI DI YUGO, non nominarlo.
 - Guarda la DATA DI OGGI: se un'offerta scade entro 3 giorni (nei dati c'è scritto «SCADE OGGI», «SCADE DOMANI» o «SCADE TRA … GIORNI»), dillo chiaramente all'inizio della risposta, con il giorno esatto in cui finisce.
@@ -962,7 +964,7 @@ function bindNatan() {
 }
 /* Un messaggio della conversazione */
 const NT_CHI = { mac: "💻 Mac", pc: "🖥 PC fisso", unita: "⭐ Soluzione principale · unita dal Mac", pareri: "👥 I pareri dei due", grande: "🧠 Natan Grande" };
-const ntPulito = (t) => String(t || "").replace(/(https?:\/\/)?www\.yugosestri-creator\.github\.io/gi, "https://yugosestri-creator.github.io").replace(/```html[\s\S]*?(```|$)/i, "🎨 (proposta grafica: guarda l'anteprima)");
+const ntPulito = (t) => String(t || "").replace(/(https?:\/\/)?(www\.yugosestri\.com|(www\.)?yugosestri-creator\.github\.io)/gi, "https://yugosestri.com").replace(/```html[\s\S]*?(```|$)/i, "🎨 (proposta grafica: guarda l'anteprima)");
 const ntHtml = (m) => [m.testo, m.pareri && m.pareri.mac, m.pareri && m.pareri.pc].find((t) => /```html/i.test(t || "")) || "";
 function ntMsg(m, i) {
   if (m.io) return `<div class="nt-msg nt-io">${esc(m.testo)}</div>`;
@@ -1033,7 +1035,7 @@ Cosa fare questa settimana:
 Regole:
 - Non riassumere: tieni tutti i dettagli pratici delle bozze (scadenze, giorni, numeri, costi, testi pronti dei post, dove mettere le cose). La risposta finale deve essere completa almeno quanto la bozza migliore; se un'azione ha un testo pronto da pubblicare, riportalo intero.
 - Prendi le idee migliori di tutte e due le bozze e controlla ogni numero con i DATI DI YUGO: scarta tutto ciò che non compare nei DATI DI YUGO (servizi, numeri, offerte, indirizzi).
-- Se un'offerta scade entro 3 giorni, dillo nella prima riga. Indirizzo del sito: solo https://yugosestri-creator.github.io. QR solo statici (mai qr-code-generator.com). Recensioni su Google Maps, non sul sito.
+- Se un'offerta scade entro 3 giorni, dillo nella prima riga. Indirizzo del sito: solo https://yugosestri.com. QR solo statici (mai qr-code-generator.com). Recensioni su Google Maps, non sul sito.
 - Se le due bozze dicono cose diverse su un fatto (per esempio un'offerta: «10% di sconto» contro «bibita gratis») e i DATI DI YUGO non chiariscono chi ha ragione, non scegliere in silenzio: alla fine aggiungi una riga «⚠️ Da verificare: …» che spiega la differenza.
 - Non ripetere la stessa idea due volte; niente righe «---», niente titoli in più, niente conclusione; non dire che ci sono bozze. Se una bozza ha un blocco html utile, mettine uno solo alla fine.`;
 async function ntChiedi(domanda) {
