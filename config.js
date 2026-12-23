@@ -169,8 +169,7 @@ window.YUGO_CONFIG = {
     notaMenuPranzo: "Menu del pranzo. Dalle 16:00 trovi il menu della cena. Coperto € 2,00.",
     notaMenuCena: "Menu della cena, prezzi alla carta. Coperto € 2,00.",
     // Menu del ristorante (foto del 24 ottobre 2026): prezzi alla carta
-    /* Allergeni: i numeri sono quelli del menu stampato (Reg. UE 1169/2011). Se cambia una ricetta, cambiali qui.
-       Dove il menu stampato ne dimenticava uno evidente dagli ingredienti, qui è già aggiunto. */
+    /* Allergeni di ogni piatto (Reg. UE 1169/2011). Se cambia una ricetta, cambiali qui. */
     allergeniNomi: { 1: "Glutine", 2: "Crostacei", 3: "Uova", 4: "Pesce", 5: "Arachidi", 6: "Soia", 7: "Latte", 8: "Frutta a guscio", 9: "Sedano", 10: "Senape", 11: "Sesamo", 12: "Solfiti", 13: "Lupini", 14: "Molluschi" },
     allergeni: {
       1:[1], 2:[1,2], 3:[1], 4:[1,2], 5:[11], 6:[1,2,6,11], 7:[2,3], 8:[4], 9:[1,7], 10:[6], 11:[1,2,3], 12:[1,7], 13:[1,2,6,11,14], 14:[1,6,14], 
