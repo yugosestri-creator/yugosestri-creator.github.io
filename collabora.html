@@ -82,6 +82,7 @@ function mostra(c) {
       <h1>Ciao ${esc(c.nome)}! <span class="tag ${c.attiva ? "ok" : "off"}">${c.attiva ? "Attiva" : "Non attiva"}</span></h1>
       <p class="muted">Collaborazione dal ${dataIt(c.dal)} al ${dataIt(c.al)} · guadagni il <strong>${perc}%</strong> su ogni conto.${c.sconto > 0 ? ` Chi ordina dal sito con il tuo codice ha <strong>${euro(c.sconto)}</strong> di sconto.` : ""}</p>
       <div class="codice"><b>${esc(c.codice)}</b><span>Il tuo codice: chi viene da Yugo lo dice alla cassa</span></div>
+      <p class="muted">📢 <strong>Ogni volta che parli di Yugo scrivi <span class="notranslate">#adv</span></strong> all'inizio del post, del video o della storia: è una collaborazione pagata e la legge vuole che si veda subito.</p>
     </div>
     <div class="card">
       <div class="big"><span class="muted">Hai guadagnato</span><b>${euro(c.guadagno)}</b></div>

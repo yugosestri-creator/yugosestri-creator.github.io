@@ -814,6 +814,45 @@ document.addEventListener("click", async (e) => {
   catch (ex) { toast(ex.message); b.disabled = false; }
 });
 
+/* «Voglia di sushi»: promemoria facoltativo e spento di base. Si propone solo in un riquadro dopo un ordine (mai una finestra che si apre)
+   e si accende o spegne dalla pagina Account. Chi dice di no non se lo vede più chiedere. */
+const vogliaDetto = () => store.get("yugo-voglia", "");   // "si" · "no" · "" = mai chiesto
+const iscrizionePush = async () => { const reg = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration() : null; return reg && reg.pushManager ? reg.pushManager.getSubscription() : null; };
+async function vogliaCambia(si) {
+  if (si) await attivaNotifiche(false);   // chiede il permesso al telefono, se manca
+  const sub = await iscrizionePush();
+  if (sub) await api("/push/voglia", { endpoint: sub.endpoint, si, lang: (window.YUGO_I18N && window.YUGO_I18N.lang) || "it" });
+  else if (si) throw new Error("Attiva prima le notifiche su questo telefono.");
+  store.set("yugo-voglia", si ? "si" : "no");
+}
+const vogliaRiquadro = () => pushOk() && Notification.permission !== "denied" && !vogliaDetto()
+  ? `<div class="voglia"><b>🍣 Te lo ricordiamo noi?</b><p>Se passa una settimana senza ordinare ti mandiamo un messaggio. Al massimo uno a settimana, e lo togli quando vuoi.</p>
+      <div><button type="button" class="btn btn-gold btn-sm" data-voglia="si">Sì, ricordamelo</button><button type="button" class="btn btn-ghost btn-sm" data-voglia="no">No, grazie</button></div></div>` : "";
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-voglia]"); if (!b) return;
+  const v = b.dataset.voglia, si = v === "cambia" ? b.getAttribute("aria-checked") !== "true" : v === "si";
+  b.disabled = true;
+  try {
+    await vogliaCambia(si);
+    toast(si ? "Fatto: al massimo un messaggio a settimana." : v === "no" ? "Va bene, non te lo chiediamo più." : "Spento: niente più promemoria.");
+    const r = b.closest(".voglia"); if (r) r.remove();
+    disegnaVoglia();
+  } catch (ex) { toast(ex.message); }
+  b.disabled = false;
+});
+/* Interruttore nella pagina Account (anche senza account, se il telefono ha già un ordine o le notifiche) */
+async function disegnaVoglia() {
+  const box = $("#voglia-box"); if (!box) return;
+  const ord = store.get("yugo-ultimo-ordine", null);
+  if (!pushOk() || Notification.permission === "denied" || !(user || (ord && ord.numero) || vogliaDetto() === "si")) { box.hidden = true; return; }
+  const scrivi = (si) => { box.hidden = false; box.innerHTML = `<button type="button" class="interr" role="switch" aria-checked="${si}" data-voglia="cambia"><span><b>🍣 Promemoria «voglia di sushi»</b><small>Se passa una settimana senza ordinare ti mandiamo un messaggio. Al massimo uno a settimana, e lo togli quando vuoi.</small></span><i aria-hidden="true"></i></button>`; };
+  scrivi(vogliaDetto() === "si");
+  // il server sa la verità: si può spegnere anche dalla notifica
+  const sub = await iscrizionePush().catch(() => null); if (!sub) { if (vogliaDetto() === "si") { store.set("yugo-voglia", ""); scrivi(false); } return; }
+  const r = await api("/push/voglia", { endpoint: sub.endpoint }).catch(() => null);
+  if (r && r.ok && r.si !== (vogliaDetto() === "si")) { store.set("yugo-voglia", r.si ? "si" : vogliaDetto() ? "no" : ""); scrivi(r.si); }
+}
+
 /* Toglie gli asterischi dal testo dei piatti */
 const pul = (s) => String(s ?? "").replace(/\*/g, "").replace(/\s{2,}/g, " ").replace(/\s+([,.])/g, "$1").trim();
 
@@ -1224,7 +1263,7 @@ function faseOrdine(o) {
 }
 /* La scena del viaggio (ristorante → motorino → casa) sta in viaggio.js e si scarica solo se c'è un ordine */
 function montaViaggi(dove, tutto) {
-  dove.querySelectorAll("[data-viaggio]").forEach((h) => import("./viaggio.js?v=87").then((m) => { if (h.isConnected && !h.firstChild) m.viaggio(h, Number(h.dataset.viaggio), tutto, h.dataset.modo); }).catch(() => {}));
+  dove.querySelectorAll("[data-viaggio]").forEach((h) => import("./viaggio.js?v=88").then((m) => { if (h.isConnected && !h.firstChild) m.viaggio(h, Number(h.dataset.viaggio), tutto, h.dataset.modo); }).catch(() => {}));
 }
 /* Riscrive un pezzo di pagina solo se è cambiato davvero: così le animazioni non ripartono ogni minuto */
 function scrivi(el, html, tutto) { if (el.__h === html) return; el.__h = html; el.innerHTML = html; montaViaggi(el, tutto); }
@@ -1640,6 +1679,7 @@ function ordineFatto(res, o) {
     ${res.nuovoBuono ? `<p class="ord-risparmio">🎁 Hai raggiunto ${res.servono} ordini: al prossimo ordine dal sito hai il ${res.nuovoBuono}% di sconto!</p>` : ""}
     <p class="hint">Per modifiche chiama il ${esc(R.telefono || "")}.</p>
     ${bottoneNotifiche()}
+    ${vogliaRiquadro()}
     <button class="btn btn-block" type="button" data-close>Chiudi</button></div>`;
   scrivi($("#ord-body .trk-host"), trackerHTML(traccia), true);
   const foglio = $("#carrello .sheet-card"); if (foglio) foglio.scrollTop = 0;   // si riparte dall'alto: si vede subito il viaggio dell'ordine
@@ -2108,6 +2148,7 @@ function renderAccount() {
     ${!user.verified ? `<div class="vbox" id="acc-verify" style="margin-bottom:14px"></div>` : ""}
     <div class="stack acc" style="margin-top:0">
       <article class="block" id="notif-box" hidden></article>
+      <div id="voglia-box" hidden></div>
       <article class="block">
         <h2>Le mie prenotazioni e ordini</h2>
         <h3 class="acc-sub">📅 Prenotazioni</h3>
@@ -2129,7 +2170,7 @@ function renderAccount() {
   if (inv) $("#inv-slot").replaceWith(inv);
   $("#btn-logout").onclick = async () => { await backend.logout(); lastBooking = null; toast("Sei uscito."); };
   if (!user.verified) verifyBox($("#acc-verify"));
-  disegnaNotifiche();
+  disegnaNotifiche(); disegnaVoglia();
   caricaSconti(true).then(disegnaSconti);
   const dalRist = WORKER && !DEMO ? backend.token().then((t) => api("/miei", { idToken: t })).catch(() => ({ prenot: [], ordini: [] })) : Promise.resolve({ prenot: [], ordini: [] });
   dalRist.then((d) => disegnaOrdini(d.ordini || []));
@@ -2262,7 +2303,9 @@ function renderAuth(area) {
         ${reg ? `<p class="hint">Ti mandiamo un'email per confermare l'indirizzo.</p><p class="hint">Creando l'account confermi di aver letto l'<a href="privacy.html">informativa privacy</a>.</p>` : `<button type="button" class="linkbtn" id="a-forgot">Password dimenticata?</button>`}
       </form>
     </div>
+    <div id="voglia-box" style="margin-top:14px" hidden></div>
     <div style="margin-top:14px">${installBlock()}</div>`;
+  disegnaVoglia();
   $("#t-reg").onclick = () => { authMode = "register"; renderAccount(); };
   $("#t-log").onclick = () => { authMode = "login"; renderAccount(); };
   const showErr = (m) => { const e = $("#a-err"); e.className = "error"; e.textContent = m; e.hidden = false; };

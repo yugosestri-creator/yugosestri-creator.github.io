@@ -1469,3 +1469,14 @@ a, button, label, summary, select { touch-action: manipulation; }
 .ord-ok .trk-scena { margin: 0 -26px; }
 .ord-ok h2, .ord-ok .cs-kicker { padding-inline: 0; margin-inline: 0; text-align: center; max-width: none; }
 .trk-scena { min-height: 212px; }
+
+/* Promemoria «voglia di sushi»: riquadro dopo l'ordine e interruttore nella pagina Account */
+.voglia { margin: 14px 0; padding: 16px 18px; border-radius: 22px; background: linear-gradient(155deg, rgb(226 194 124 / .18), rgb(255 255 255 / .05) 65%); text-align: left; }
+.voglia b { font-size: 17px; letter-spacing: -.015em; } .voglia p, .ord-ok .voglia p { margin: 4px 0 14px; font-size: 14.5px; line-height: 1.45; color: var(--muted); }
+.voglia > div { display: flex; flex-wrap: wrap; gap: 8px; } .voglia .btn { margin: 0; }
+.interr { display: flex; align-items: center; gap: 14px; width: 100%; padding: 16px 18px; border: 0; border-radius: 22px; background: var(--vetro); color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.interr span { flex: 1; min-width: 0; } .interr b { display: block; font-size: 16.5px; font-weight: 600; letter-spacing: -.015em; } .interr small { display: block; margin-top: 2px; font-size: 13.5px; line-height: 1.4; color: var(--muted); }
+.interr i { flex: 0 0 52px; height: 32px; border-radius: 999px; background: rgb(255 255 255 / .2); position: relative; transition: background-color .25s; }
+.interr i::after { content: ""; position: absolute; left: 3px; top: 3px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgb(0 0 0 / .3); transition: transform .3s var(--molla); }
+.interr[aria-checked="true"] i { background: #35C46B; } .interr[aria-checked="true"] i::after { transform: translateX(20px); }
+.interr:disabled { opacity: .6; }

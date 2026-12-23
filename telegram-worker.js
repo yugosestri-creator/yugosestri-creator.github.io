@@ -106,6 +106,9 @@ const SCHEMA = [
      etichetta TEXT, dal TEXT, al TEXT, eliminato INTEGER NOT NULL DEFAULT 0, creato TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS push_sub (endpoint TEXT PRIMARY KEY, uid TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, creato TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS push_uid ON push_sub (uid)`,
+  // Promemoria «voglia di sushi»: consenso a parte, legato al telefono. consenso/tolto = quando ha detto sì o no; ordine = ultimo ordine online; mandati = promemoria di fila senza ordini
+  `CREATE TABLE IF NOT EXISTS voglia (endpoint TEXT PRIMARY KEY, si INTEGER NOT NULL DEFAULT 0, lang TEXT NOT NULL DEFAULT 'it', consenso TEXT, tolto TEXT,
+     ordine TEXT, ultimo TEXT, mandati INTEGER NOT NULL DEFAULT 0, testo INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS chiavi (nome TEXT PRIMARY KEY, valore TEXT NOT NULL)`,
   // Registro tecnico degli avvisi (senza dati dei clienti): serve a capire se Telegram riceve i messaggi
   `CREATE TABLE IF NOT EXISTS log_avvisi (id INTEGER PRIMARY KEY AUTOINCREMENT, quando TEXT NOT NULL, tipo TEXT, ok INTEGER, errore TEXT)`,
@@ -170,7 +173,8 @@ const NUOVE_COLONNE = ["ALTER TABLE storico ADD COLUMN pers_pranzo INTEGER DEFAU
   "ALTER TABLE collab ADD COLUMN sconto REAL NOT NULL DEFAULT 0", "ALTER TABLE collab ADD COLUMN conta INTEGER NOT NULL DEFAULT 10",
   "ALTER TABLE collab_uso ADD COLUMN ordine INTEGER", "ALTER TABLE collab_uso ADD COLUMN contato INTEGER NOT NULL DEFAULT 1",
   "ALTER TABLE ordini ADD COLUMN creatore TEXT",
-  "ALTER TABLE ordini ADD COLUMN pagato REAL", "ALTER TABLE ordini ADD COLUMN pi TEXT", "ALTER TABLE ordini ADD COLUMN rimborso TEXT"];
+  "ALTER TABLE ordini ADD COLUMN pagato REAL", "ALTER TABLE ordini ADD COLUMN pi TEXT", "ALTER TABLE ordini ADD COLUMN rimborso TEXT",
+  "ALTER TABLE storico ADD COLUMN online REAL DEFAULT 0", "ALTER TABLE storico ADD COLUMN rimb REAL DEFAULT 0", "ALTER TABLE storico ADD COLUMN rimb_n INTEGER DEFAULT 0"];
 let schemaPronto = false;
 async function init(env) {
   if (schemaPronto) return;
@@ -500,9 +504,9 @@ async function scontiMe(env, body) {
 }
 const eur = (n) => "€ " + n.toFixed(2).replace(".", ",");
 const minuti = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
-function minutiRoma() {
+function minutiRoma(d = new Date()) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", hour: "2-digit", minute: "2-digit", hour12: false })
-    .formatToParts(new Date()).map((x) => [x.type, x.value]));
+    .formatToParts(d).map((x) => [x.type, x.value]));
   return (+p.hour % 24) * 60 + +p.minute;
 }
 
@@ -575,7 +579,7 @@ async function aggiornaStorico(env) {
   const limO = giornoOraRoma(new Date(Date.now() - (GIORNI_ORDINI - 1) * 864e5)).giorno;
   const [v, o, p] = await Promise.all([
     env.DB.prepare("SELECT giorno, SUM(n) AS n, SUM(ritorni) AS r FROM visite WHERE giorno >= ? GROUP BY giorno").bind(limV).all(),
-    env.DB.prepare("SELECT creato, totale, modo, stato FROM ordini").all(),
+    env.DB.prepare("SELECT creato, totale, modo, stato, pagato, rimborso FROM ordini").all(),
     env.DB.prepare("SELECT creato, persone, stato, ora FROM prenot").all()
   ]);
   const st = [];
@@ -585,11 +589,11 @@ async function aggiornaStorico(env) {
   const minO = (o.results || []).reduce((m, r) => { const k = giornoOraRoma(new Date(r.creato)).giorno; return !m || k < m ? k : m; }, "");
   for (const r of o.results || []) {
     const k = giornoOraRoma(new Date(r.creato)).giorno; if (k < limO && k === minO) continue;
-    const x = (og[k] = og[k] || { n: 0, inc: 0, c: 0, r: 0, a: 0 });
-    if (String(r.stato || "").startsWith("annullat")) { x.a++; continue; }
-    x.n++; x.inc += Number(r.totale) || 0; if (r.modo === "ritiro") x.r++; else x.c++;
+    const x = (og[k] = og[k] || { n: 0, inc: 0, c: 0, r: 0, a: 0, on: 0, rb: 0, rn: 0 }), pag = Number(r.pagato) || 0;
+    if (String(r.stato || "").startsWith("annullat")) { x.a++; if (pag && r.rimborso) { x.rb += pag; x.rn++; } continue; }
+    x.n++; x.on += pag; x.inc += Number(r.totale) || 0; if (r.modo === "ritiro") x.r++; else x.c++;
   }
-  for (const [k, x] of Object.entries(og)) st.push(env.DB.prepare("INSERT INTO storico (giorno, ordini, incasso, consegne, ritiri, annullati) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(giorno) DO UPDATE SET ordini = excluded.ordini, incasso = excluded.incasso, consegne = excluded.consegne, ritiri = excluded.ritiri, annullati = excluded.annullati").bind(k, x.n, Math.round(x.inc * 100) / 100, x.c, x.r, x.a));
+  for (const [k, x] of Object.entries(og)) st.push(env.DB.prepare("INSERT INTO storico (giorno, ordini, incasso, consegne, ritiri, annullati, online, rimb, rimb_n) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(giorno) DO UPDATE SET ordini = excluded.ordini, incasso = excluded.incasso, consegne = excluded.consegne, ritiri = excluded.ritiri, annullati = excluded.annullati, online = excluded.online, rimb = excluded.rimb, rimb_n = excluded.rimb_n").bind(k, x.n, Math.round(x.inc * 100) / 100, x.c, x.r, x.a, Math.round(x.on * 100) / 100, Math.round(x.rb * 100) / 100, x.rn));
   const pg = {};
   for (const r of p.results || []) {
     if (r.stato !== "confermata") continue;
@@ -615,6 +619,7 @@ async function pulizia(env) {
     env.DB.prepare("UPDATE follow SET ip = NULL WHERE ip IS NOT NULL AND creato < ?").bind(fa2),
     env.DB.prepare("DELETE FROM gestore_tent WHERE ultimo < ?").bind(ora - 2 * 864e5),
     env.DB.prepare("DELETE FROM gestore_sblocco WHERE scade < ?").bind(ora),
+    env.DB.prepare("DELETE FROM voglia WHERE (si = 1 AND endpoint NOT IN (SELECT endpoint FROM push_sub)) OR (si = 0 AND tolto < ?)").bind(new Date(ora - 365 * 864e5).toISOString()),
     env.DB.prepare("DELETE FROM collab_tent WHERE blocco < ?").bind(ora - 864e5)
   ]);
 }
@@ -731,6 +736,7 @@ async function salvaOrdine(env, d, pag) {
       JSON.stringify(righe), consegna ? "consegna" : "ritiro", consegna ? o.indirizzo : "", consegna ? o.zona : "", o.note, cr ? cr.codice : null, pag ? pag.euro : null, pag ? pag.pi : null).run();
   const numero = ins.meta && ins.meta.last_row_id;
   await env.DB.prepare(`INSERT OR IGNORE INTO primo_ordine (uid, ordine, creato) VALUES (?, ?, ?)`).bind(u.uid, numero, adessoISO()).run();
+  await env.DB.prepare("UPDATE voglia SET ordine = ?, mandati = 0 WHERE endpoint IN (SELECT endpoint FROM push_sub WHERE uid = ?)").bind(adessoISO(), u.uid).run().catch(() => {});   // promemoria: i 7 giorni ripartono
   if (sconto && sconto.tipo === "fedelta") await env.DB.prepare(`UPDATE fedelta SET buono = 'usato', aggiornato = ? WHERE uid = ? AND buono = 'valido'`).bind(adessoISO(), u.uid).run();
   return numero;
 }
@@ -1581,6 +1587,89 @@ async function gestDati(env, body) {
   return { ok: true, prenot: prenot.results || [], ordini: ordini.results || [], follower: follower.results || [], eventi: eventi.results || [], visite: await statVisite(env).catch(() => null), storico: storico.results || [], collab, recensioni: rec.results || [], seguaci: (seg.results || []).map((x) => ({ codice: x.codice, stato: x.stato, creato: x.creato, usato: x.usato, profili: profiliSegui(x.uid) })) };
 }
 
+/* ---------------- 💶 Soldi: incassi del sito e bonifici di Stripe ----------------
+   Gli incassi vengono dallo storico (contano il giorno in cui è arrivato l'ordine, senza quelli annullati). I tavoli del ristorante non passano dal sito.
+   Da Stripe si LEGGE soltanto: saldo, movimenti e bonifici. Alla chiave servono due permessi di sola lettura: rak_balance_read e rak_payout_read. */
+let soldiVisti = { t: 0, d: null };
+const giornoUTC = (s) => new Date((Number(s) || 0) * 1000).toISOString().slice(0, 10);   // Stripe dà le date dei bonifici come mezzanotte UTC
+async function leggiStripe(env, percorso) {
+  const r = await fetch((env.STRIPE_API || "https://api.stripe.com/v1") + percorso, { signal: AbortSignal.timeout(10000), headers: { Authorization: "Bearer " + chiaveStripe(env), "Stripe-Version": "2024-06-20" } });
+  const d = await r.json().catch(() => ({}));
+  if (r.ok) return d;
+  const m = String((d.error && d.error.message) || ""), e = new Error("Stripe " + r.status);
+  if (r.status === 403 || /required permissions/i.test(m)) e.permessi = m.match(/rak_[a-z_]+/g) || [];   // solo i nomi dei permessi: nel messaggio c'è anche un pezzo della chiave
+  throw e;
+}
+async function movimentiStripe(env) {
+  const da = Math.floor(Date.now() / 1000) - 40 * 86400, l = [];
+  for (let i = 0, dopo = ""; i < 5; i++) {
+    const x = await leggiStripe(env, `/balance_transactions?limit=100&created%5Bgte%5D=${da}${dopo}`), d = x.data || [];
+    l.push(...d); if (!x.has_more || !d.length) return { l, tutto: true };
+    dopo = "&starting_after=" + encodeURIComponent(d[d.length - 1].id);
+  }
+  return { l, tutto: false };
+}
+async function soldiStripe(env) {
+  if (!pagamentiAttivi(env)) return { attivo: false };
+  if (soldiVisti.d && Date.now() - soldiVisti.t < 60e3) return soldiVisti.d;
+  const [B, P, M] = await Promise.allSettled([leggiStripe(env, "/balance"), leggiStripe(env, "/payouts?limit=20"), movimentiStripe(env)]);
+  const rotti = [B, P, M].filter((x) => x.status === "rejected").map((x) => x.reason), euroC = (c) => Math.round(c) / 100, eurDi = (l) => (l || []).filter((x) => x.currency === "eur").reduce((a, x) => a + (Number(x.amount) || 0), 0);
+  const senza = rotti.filter((e) => e.permessi), mancano = [...new Set(senza.flatMap((e) => e.permessi))];
+  if (senza.length && !mancano.length) mancano.push("rak_balance_read", "rak_payout_read");
+  const d = { attivo: true, prova: pagamentiProva(env), mancano, errore: rotti.length > senza.length };
+  const inAttesa = {}, mese = giornoOraRoma().giorno.slice(0, 7), m = { incassati: 0, n: 0, commissioni: 0, rimborsi: 0 };
+  if (M.status === "fulfilled") {
+    for (const t of M.value.l) {
+      if (t.currency !== "eur") continue;
+      const netto = Number(t.net) || 0, lordo = Number(t.amount) || 0, paga = t.type === "charge" || t.type === "payment";
+      if (t.status === "pending" && t.type !== "payout") { const g = giornoUTC(t.available_on), x = (inAttesa[g] = inAttesa[g] || { c: 0, n: 0 }); x.c += netto; if (paga) x.n++; }
+      if (giornoOraRoma(new Date(t.created * 1000)).giorno.slice(0, 7) !== mese) continue;
+      m.commissioni += Number(t.fee) || 0;
+      if (paga) { m.incassati += lordo; m.n++; } else if (/refund/.test(t.type) && !/fee/.test(t.type)) m.rimborsi -= lordo; else if (/_fee$/.test(t.type)) m.commissioni -= lordo;
+    }
+    d.mese = { incassati: euroC(m.incassati), n: m.n, commissioni: euroC(m.commissioni), rimborsi: euroC(m.rimborsi) }; d.parziale = !M.value.tutto;
+  }
+  const gruppi = Object.entries(inAttesa).filter(([, x]) => x.c || x.n).sort((a, b) => a[0].localeCompare(b[0]));
+  let sospesi = gruppi.reduce((a, [, x]) => a + x.c, 0), pronti = 0;
+  if (B.status === "fulfilled") {
+    pronti = eurDi(B.value.available);
+    const resto = eurDi(B.value.pending) - sospesi; sospesi += resto;   // movimenti che non abbiamo letto uno per uno: si mostrano senza giorno
+    if (resto) d.altri = euroC(resto);
+  }
+  d.attesa = gruppi.map(([g, x]) => ({ g, euro: euroC(x.c), n: x.n })); d.pronti = euroC(pronti);
+  if (P.status === "fulfilled") {
+    const bon = (P.value.data || []).filter((x) => x.currency === "eur").map((x) => ({ g: giornoUTC(x.arrival_date), c: Number(x.amount) || 0, s: x.status }));
+    const lista = (f, su) => bon.filter(f).sort((a, b) => su * a.g.localeCompare(b.g)).map((x) => ({ g: x.g, euro: euroC(x.c) }));
+    d.viaggio = lista((x) => x.s === "pending" || x.s === "in_transit", 1); d.arrivati = lista((x) => x.s === "paid", -1).slice(0, 8);
+    d.falliti = lista((x) => x.s === "failed" && x.g >= piuGiorni(giornoOraRoma().giorno, -40), -1);
+    sospesi += bon.filter((x) => x.s === "pending" || x.s === "in_transit").reduce((a, x) => a + x.c, 0);
+  }
+  if (B.status === "fulfilled") d.totale = euroC(pronti + sospesi);
+  if (!d.errore) soldiVisti = { t: Date.now(), d };
+  return d;
+}
+async function gestSoldi(env, body) {
+  await gestVerifica(env, body);
+  await aggiornaStorico(env).catch(() => {});
+  const oggi = giornoOraRoma().giorno, sett = piuGiorni(oggi, -((new Date(oggi + "T12:00:00Z").getUTCDay() + 6) % 7)), mese = oggi.slice(0, 7) + "-01", fineScorso = piuGiorni(mese, -1), scorso = fineScorso.slice(0, 7) + "-01", da30 = piuGiorni(oggi, -29);
+  const [r, dr, stripeD] = await Promise.all([
+    env.DB.prepare("SELECT giorno, ordini, incasso, online, rimb, rimb_n, pers_pranzo, pers_cena FROM storico WHERE giorno >= ? ORDER BY giorno").bind(scorso < da30 ? scorso : da30).all(),
+    env.DB.prepare("SELECT COUNT(*) AS n, SUM(pagato) AS e FROM ordini WHERE stato LIKE 'annullat%' AND pagato > 0 AND rimborso IS NULL").first(),
+    soldiStripe(env).catch(() => ({ attivo: true, errore: true, mancano: [] }))
+  ]);
+  const righe = r.results || [], cent = (x) => Math.round((Number(x) || 0) * 100);
+  const periodo = (da, a) => {
+    const x = { tot: 0, on: 0, n: 0, rb: 0, rn: 0 };
+    for (const g of righe) if (g.giorno >= da && g.giorno <= a) { x.tot += cent(g.incasso); x.on += cent(g.online); x.n += g.ordini || 0; x.rb += cent(g.rimb); x.rn += g.rimb_n || 0; }
+    return { tot: x.tot / 100, online: x.on / 100, cassa: (x.tot - x.on) / 100, n: x.n, rimb: x.rb / 100, rimbN: x.rn };
+  };
+  const per = Object.fromEntries(righe.map((g) => [g.giorno, g])), giorni = [];
+  for (let i = 0; i < 30; i++) { const g = piuGiorni(da30, i), x = per[g] || {}; giorni.push({ g, tot: cent(x.incasso) / 100, online: cent(x.online) / 100, n: x.ordini || 0 }); }
+  const tav = righe.filter((g) => g.giorno >= mese), pr = tav.reduce((a, g) => a + (g.pers_pranzo || 0), 0), ce = tav.reduce((a, g) => a + (g.pers_cena || 0), 0);
+  return { ok: true, oggi, periodi: { oggi: periodo(oggi, oggi), settimana: periodo(sett, oggi), mese: periodo(mese, oggi), scorso: periodo(scorso, fineScorso) }, giorni,
+    tavoli: { persone: pr + ce, stima: pr * 20 + ce * 30 }, daRimborsare: dr && dr.n ? { n: dr.n, euro: cent(dr.e) / 100 } : null, stripe: stripeD };
+}
+
 /* ===== Collaborazioni ===== */
 const collabHash = (env, pw) => sha("collab|" + String(pw).trim().toLowerCase() + "|" + env.TELEGRAM_TOKEN);
 const collabPassword = () => { const A = "abcdefghjkmnpqrstuvwxyz23456789", r = crypto.getRandomValues(new Uint8Array(8)); const t = [...r].map((x) => A[x % A.length]).join(""); return t.slice(0, 4) + "-" + t.slice(4); };
@@ -1732,6 +1821,10 @@ async function gestAzione(env, body) {
     return { ok: true };
   }
   if (az === "ordine-consegna") return await confermaConsegna(env, id, Number(body.costo));
+  if (az === "rimborsi-fatti") {   // 💶 Soldi: rimborsi non riusciti che il ristorante ha poi fatto a mano su Stripe
+    await env.DB.prepare("UPDATE ordini SET rimborso = 'a mano' WHERE stato LIKE 'annullat%' AND pagato > 0 AND rimborso IS NULL").run();
+    return { ok: true, messaggio: "Segnato: rimborso fatto." };
+  }
   if (az === "ordine-annulla") {
     const r = await env.DB.prepare("SELECT * FROM ordini WHERE id = ?").bind(id).first();
     if (!r) throw new Errore("Ordine non trovato.", 404);
@@ -1875,6 +1968,8 @@ async function inviaPush(env, sub, dati) {
     "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", TTL: "86400", Urgency: "high",
     Authorization: `vapid t=${testa}.${claims}.${firma}, k=${v.pub}` } });
 }
+/* Il telefono non riceve più (app tolta o permesso tolto): dimentichiamo l'iscrizione e il promemoria */
+const pushVia = (env, endpoint) => env.DB.batch([env.DB.prepare("DELETE FROM push_sub WHERE endpoint = ?").bind(endpoint), env.DB.prepare("DELETE FROM voglia WHERE endpoint = ?").bind(endpoint)]);
 async function notifica(env, uid, titolo, testo, extra = {}) {
   if (!uid) return 0;
   try {
@@ -1882,7 +1977,7 @@ async function notifica(env, uid, titolo, testo, extra = {}) {
     let n = 0;
     for (const s of subs) {
       const r = await inviaPush(env, s, { titolo, testo, url: extra.url || "./#account", tag: extra.tag || "" }).catch(() => null);
-      if (r && (r.status === 404 || r.status === 410)) await env.DB.prepare("DELETE FROM push_sub WHERE endpoint = ?").bind(s.endpoint).run();
+      if (r && (r.status === 404 || r.status === 410)) await pushVia(env, s.endpoint);
       else if (r && r.ok) n++;
     }
     return n;
@@ -1893,12 +1988,13 @@ async function pushOrdine(env, body) {
   await init(env);
   const id = parseInt(body.numero, 10) || 0;
   const tel = String(body.telefono || "").replace(/\D/g, "").slice(-8);
-  const o = await env.DB.prepare("SELECT uid, telefono FROM ordini WHERE id = ?").bind(id).first();
+  const o = await env.DB.prepare("SELECT uid, telefono, creato FROM ordini WHERE id = ?").bind(id).first();
   if (!o || !tel || String(o.telefono || "").replace(/\D/g, "").slice(-8) !== tel) throw new Errore("Ordine non trovato.", 404);
   const s = body.sub || {}, k = s.keys || {};
   if (!PUSH_OK.test(s.endpoint || "") || !k.p256dh || !k.auth) throw new Errore("Iscrizione non valida.", 400);
   await env.DB.prepare("INSERT INTO push_sub (endpoint, uid, p256dh, auth, creato) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(endpoint) DO UPDATE SET uid = ?2, p256dh = ?3, auth = ?4")
     .bind(String(s.endpoint).slice(0, 800), o.uid, String(k.p256dh).slice(0, 200), String(k.auth).slice(0, 100), adessoISO()).run();
+  await env.DB.prepare("UPDATE voglia SET ordine = ?2, mandati = 0 WHERE endpoint = ?1 AND (ordine IS NULL OR ordine < ?2)").bind(String(s.endpoint).slice(0, 800), o.creato).run().catch(() => {});
   if (body.prova) await notifica(env, o.uid, "Notifiche attive ✓", `Ti avvisiamo qui se il ristorante cambia o annulla l'ordine n. ${id}.`, { url: "./#home" });
   return { ok: true };
 }
@@ -1911,6 +2007,64 @@ async function pushIscrivi(env, body) {
     .bind(String(s.endpoint).slice(0, 800), u.uid, String(k.p256dh).slice(0, 200), String(k.auth).slice(0, 100), adessoISO()).run();
   if (body.prova) await notifica(env, u.uid, "Notifiche attive ✓", "Ti avvisiamo qui se il ristorante cambia o annulla una prenotazione o un ordine.");
   return { ok: true };
+}
+
+/* ---------------- «Oggi hai voglia di sushi?» ----------------
+   Promemoria solo per chi ha detto di sì (consenso a parte, spento di base, legato al telefono: vale con e senza account).
+   Parte alle 18 quando sono passati 7 giorni dall'ultimo ordine online: al massimo uno a settimana, mai nei giorni di chiusura,
+   mai a chi ha già un ordine o un tavolo entro 2 giorni. Dopo 4 promemoria senza ordini si ferma da solo; un ordine nuovo fa ripartire il conto. */
+const VOGLIA = { giorni: 7, ignorati: 4, da: 18 * 60, a: 18 * 60 + 10, lotto: 8 };   // 8 al minuto per 10 minuti: il server gratuito ha poco tempo a ogni giro
+const VOGLIA_TESTI = {
+  it: { basta: "Non ricordarmelo più", l: [["Oggi hai voglia di sushi? 🍣", "ORDINALO! Stasera lo prepariamo per te."], ["Il salmone chiede di te 🐟", "È una settimana che non vi vedete. Fate pace stasera?"], ["Frigo vuoto? 👀", "La nostra cucina no. Ordinare la cena è questione di due minuti."], ["Le tue bacchette si annoiano 🥢", "Falle lavorare: stasera sushi a casa tua."], ["Stasera non cucinare 🙌", "Ci pensiamo noi: tu scegli i piatti e apparecchia."]] },
+  en: { basta: "Stop reminding me", l: [["Craving sushi today? 🍣", "ORDER IT! We'll make it for you tonight."], ["The salmon is asking about you 🐟", "You haven't met for a week. Make up tonight?"], ["Empty fridge? 👀", "Our kitchen isn't. Ordering dinner takes two minutes."], ["Your chopsticks are bored 🥢", "Put them to work: sushi at your place tonight."], ["Don't cook tonight 🙌", "We'll do it: you pick the dishes and set the table."]] },
+  fr: { basta: "Ne plus me le rappeler", l: [["Envie de sushis aujourd'hui ? 🍣", "COMMANDEZ ! On les prépare pour vous ce soir."], ["Le saumon demande de vos nouvelles 🐟", "Une semaine sans vous voir. Réconciliation ce soir ?"], ["Frigo vide ? 👀", "Notre cuisine, non. Commander le dîner prend deux minutes."], ["Vos baguettes s'ennuient 🥢", "Donnez-leur du travail : sushis à la maison ce soir."], ["Ce soir, on ne cuisine pas 🙌", "On s'en occupe : choisissez les plats et mettez la table."]] },
+  de: { basta: "Nicht mehr erinnern", l: [["Heute Lust auf Sushi? 🍣", "BESTELL ES! Heute Abend machen wir es für dich."], ["Der Lachs fragt nach dir 🐟", "Ihr habt euch eine Woche nicht gesehen. Heute Abend Versöhnung?"], ["Kühlschrank leer? 👀", "Unsere Küche nicht. Abendessen bestellen dauert zwei Minuten."], ["Deine Stäbchen langweilen sich 🥢", "Gib ihnen etwas zu tun: heute Abend Sushi bei dir zu Hause."], ["Heute Abend nicht kochen 🙌", "Das machen wir: Du suchst aus und deckst den Tisch."]] },
+  es: { basta: "No me lo recuerdes más", l: [["¿Hoy te apetece sushi? 🍣", "¡PÍDELO! Esta noche lo preparamos para ti."], ["El salmón pregunta por ti 🐟", "Lleváis una semana sin veros. ¿Hacéis las paces esta noche?"], ["¿Nevera vacía? 👀", "Nuestra cocina no. Pedir la cena son dos minutos."], ["Tus palillos se aburren 🥢", "Ponlos a trabajar: esta noche, sushi en tu casa."], ["Esta noche no cocines 🙌", "Lo hacemos nosotros: tú eliges los platos y pones la mesa."]] },
+  zh: { basta: "不再提醒", l: [["今天想吃寿司吗？🍣", "快下单吧！今晚为您现做。"], ["三文鱼在想您 🐟", "你们已经一周没见面了，今晚见一面？"], ["冰箱空了？👀", "我们的厨房可没空。点一份晚餐只要两分钟。"], ["您的筷子很无聊 🥢", "让它们动起来：今晚在家吃寿司。"], ["今晚别做饭了 🙌", "交给我们：您只管选菜、摆好餐桌。"]] },
+  ja: { basta: "今後は通知しない", l: [["今日はお寿司の気分？🍣", "ご注文ください！今夜お作りします。"], ["サーモンがあなたに会いたがっています 🐟", "もう1週間会っていませんね。今夜、仲直りしませんか？"], ["冷蔵庫は空っぽ？👀", "当店の厨房は準備万端。夕食の注文は2分で完了です。"], ["お箸が退屈しています 🥢", "今夜はおうちでお寿司にしましょう。"], ["今夜は料理をお休み 🙌", "お任せください。お好きな料理を選んで、テーブルの準備だけ。"]] }
+};
+const piuGiorni = (g, n) => new Date(Date.parse(g + "T12:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+async function pushVoglia(env, body) {
+  await init(env);
+  const ep = String(body.endpoint || "").slice(0, 800), ora = adessoISO(), lang = VOGLIA_TESTI[body.lang] ? body.lang : "it";
+  if (!PUSH_OK.test(ep)) throw new Errore("Iscrizione non valida.", 400);
+  if (typeof body.si !== "boolean") { const r = await env.DB.prepare("SELECT si FROM voglia WHERE endpoint = ?").bind(ep).first(); return { ok: true, si: !!(r && r.si) }; }
+  if (!body.si) {
+    await env.DB.prepare("INSERT INTO voglia (endpoint, si, lang, tolto) VALUES (?1, 0, ?2, ?3) ON CONFLICT(endpoint) DO UPDATE SET si = 0, tolto = ?3").bind(ep, lang, ora).run();
+    return { ok: true, si: false };
+  }
+  const s = await env.DB.prepare("SELECT uid FROM push_sub WHERE endpoint = ?").bind(ep).first();
+  if (!s) throw new Errore("Attiva prima le notifiche su questo telefono.", 404);
+  const o = await env.DB.prepare("SELECT MAX(creato) AS c FROM ordini WHERE uid = ?").bind(s.uid).first();
+  await env.DB.prepare(`INSERT INTO voglia (endpoint, si, lang, consenso, ordine) VALUES (?1, 1, ?2, ?3, ?4)
+    ON CONFLICT(endpoint) DO UPDATE SET si = 1, lang = ?2, consenso = ?3, tolto = NULL, ordine = COALESCE(ordine, ?4), mandati = 0`).bind(ep, lang, ora, (o && o.c) || ora).run();
+  return { ok: true, si: true };
+}
+let vogliaFinita = "";   // giorno in cui non c'è più nessuno da avvisare: i minuti dopo non si rifà la ricerca
+async function promemoria(env, quando) {
+  const adesso = new Date(quando || Date.now()), min = minutiRoma(adesso);
+  if (min < VOGLIA.da || min > VOGLIA.a || !env.DB) return 0;
+  const { giorno } = giornoOraRoma(adesso);
+  if (giorno === vogliaFinita || chiusoIl(giorno)) return 0;
+  await init(env);
+  const fa7 = piuGiorni(giorno, -VOGLIA.giorni);
+  const l = (await env.DB.prepare(`SELECT v.endpoint, v.lang, v.testo, s.p256dh, s.auth FROM voglia v JOIN push_sub s ON s.endpoint = v.endpoint
+    WHERE v.si = 1 AND v.mandati < ?1 AND substr(COALESCE(v.ordine, v.consenso), 1, 10) <= ?2 AND (v.ultimo IS NULL OR v.ultimo <= ?2)
+      AND NOT EXISTS (SELECT 1 FROM ordini o WHERE o.uid = s.uid AND o.data BETWEEN ?3 AND ?4 AND COALESCE(o.stato, '') NOT LIKE 'annullat%')
+      AND NOT EXISTS (SELECT 1 FROM prenot p WHERE p.uid = s.uid AND p.data BETWEEN ?3 AND ?4 AND p.stato = 'confermata')
+    ORDER BY v.ultimo LIMIT ?5`).bind(VOGLIA.ignorati, fa7, giorno, piuGiorni(giorno, 2), VOGLIA.lotto).all()).results || [];
+  let n = 0;
+  for (const v of l) {
+    // prima si segna, poi si manda: se due giri si accavallano nessuno riceve due messaggi
+    const mio = await env.DB.prepare("UPDATE voglia SET ultimo = ?2, mandati = mandati + 1, testo = testo + 1 WHERE endpoint = ?1 AND si = 1 AND (ultimo IS NULL OR ultimo <= ?3)").bind(v.endpoint, giorno, fa7).run();
+    if (!mio.meta || mio.meta.changes !== 1) continue;
+    const T = VOGLIA_TESTI[v.lang] || VOGLIA_TESTI.it, [titolo, testo] = T.l[v.testo % T.l.length];
+    const r = await inviaPush(env, v, { titolo, testo, url: "./#ordina", tag: "voglia", azioni: [{ action: "basta", title: T.basta }] }).catch(() => null);
+    if (r && (r.status === 404 || r.status === 410)) await pushVia(env, v.endpoint);
+    else if (r && r.ok) n++;
+  }
+  if (l.length < VOGLIA.lotto) vogliaFinita = giorno;
+  return n;
 }
 
 /* ---------------- PC di Kevin che aiuta Natan (consulente del Gestore) ----------------
@@ -2159,6 +2313,7 @@ export default {
       if (url.pathname === "/ordine/nascondi") return json(await nascondiOrdine(env, body));
       if (url.pathname === "/push/iscrivi") return json(await pushIscrivi(env, body));
       if (url.pathname === "/push/ordine") return json(await pushOrdine(env, body));
+      if (url.pathname === "/push/voglia") return json(await pushVoglia(env, body));
       if (url.pathname === "/otp/invia") return json(await otpInvia(env, body));
       if (url.pathname === "/otp/verifica") return json(await otpVerifica(env, body));
       if (url.pathname === "/gestore/login") return json(await gestLogin(env, body, ip));
@@ -2168,6 +2323,7 @@ export default {
       if (url.pathname === "/diagnosi") return json(await diagnosi(env, body));
       if (url.pathname === "/gestore/dati") return json(await gestDati(env, body));
       if (url.pathname === "/gestore/azione") return json(await gestAzione(env, body));
+      if (url.pathname === "/gestore/soldi") return json(await gestSoldi(env, body));
       if (url.pathname === "/gestore/natan/stato") return json(await natanStato(env, body));
       if (url.pathname === "/gestore/natan/chiedi") return json(await natanChiedi(env, body));
       if (url.pathname === "/gestore/natan/job") return json(await natanJob(env, body));
@@ -2188,7 +2344,9 @@ export default {
   },
   async scheduled(event, env, ctx) {
     if (env.TELEGRAM_TOKEN) env = { ...env, TELEGRAM_TOKEN: String(env.TELEGRAM_TOKEN).replace(/\s+/g, "") };
-    if (event.cron === "* * * * *") { ctx.waitUntil(pagamentiInSospeso(env).catch(() => {})); return; }   // ogni minuto: pagamenti online
+    if (event.cron === "* * * * *") {   // ogni minuto: pagamenti online; alle 18 anche i promemoria a chi li ha chiesti
+      ctx.waitUntil(pagamentiInSospeso(env).catch(() => {})); ctx.waitUntil(promemoria(env, event.scheduledTime).catch(() => {})); return;
+    }
     ctx.waitUntil(gestNuovoCodice(env));
     ctx.waitUntil(pulizia(env).catch(() => {}));
     // alle 23 UTC (mezzanotte in Italia d'inverno, l'una d'estate): riassunto delle visite del giorno appena finito

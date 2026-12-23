@@ -96,6 +96,30 @@
   .cal .d.past.has::after { background: #2f7de1; }
   .cal .d.oggi { outline: 2px solid var(--gold); }
   .cal .d.sel { box-shadow: 0 0 0 3px var(--fg) inset; }
+  /* 💶 Soldi */
+  .sl { --on: #c08a1e; --ca: #2f7de1; } .sl i { font-style: normal; } .sl h3 i, .sl-zh { font-weight: 500; font-size: .84em; color: var(--muted); }
+  .sl-testa { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 10px; } .sl-testa > div { flex: 1; } .sl-testa h2 { margin: 0; font-size: 20px; line-height: 1.25; } .sl-testa p { margin: 2px 0 0; }
+  .sl-griglia { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .sl-box { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: grid; gap: 3px; align-content: start; min-width: 0; }
+  .sl-box.forte { border: 2px solid var(--gold); padding: 11px; }
+  .sl-t { font-size: 13px; font-weight: 600; color: var(--muted); } .sl-t i { font-weight: 500; opacity: .85; }
+  .sl-box > b { font-size: 24px; letter-spacing: -.02em; line-height: 1.15; white-space: nowrap; }
+  .sl-bar { display: flex; height: 7px; border-radius: 4px; overflow: hidden; background: var(--line); margin: 5px 0 4px; } .sl-bar i { display: block; height: 100%; } .sl-bar .on { background: var(--on); } .sl-bar .ca { background: var(--ca); }
+  .sl-box small { font-size: 13px; line-height: 1.35; } .sl-box small u { text-decoration: none; color: var(--muted); } .sl-n { color: var(--muted); margin-top: 3px; }
+  .sl-tav { margin: 10px 2px 14px; line-height: 1.5; }
+  .sl-grande { font-size: 34px; font-weight: 800; letter-spacing: -.03em; line-height: 1.1; margin: 6px 0 2px; }
+  .sl-lista { list-style: none; margin: 10px 0 0; padding: 0; } .sl-lista li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); }
+  .sl-lista em { font-style: normal; } .sl-lista span b { font-weight: 700; } .sl-lista span i { color: var(--muted); font-size: 13px; white-space: nowrap; } .sl-lista small { display: block; color: var(--muted); font-size: 13px; line-height: 1.4; } .sl-lista strong { white-space: nowrap; font-variant-numeric: tabular-nums; } .sl-lista .va strong { color: var(--ok); }
+  .sl-male { border-color: var(--err); } .sl-male h3 { color: var(--err); }
+  .sl-perm { margin-top: 12px; padding: 14px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); } .sl-perm ul, .sl-perm ol { margin: 8px 0; padding-left: 20px; } .sl-perm li { margin: 4px 0; } .sl-perm code { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  .sl-sel { margin: 6px 0 8px; } .sl-sel .meta { font-weight: 400; }
+  .sl-graf { position: relative; display: flex; gap: 2px; height: 168px; padding-top: 18px; border-bottom: 0; } .sl-max { position: absolute; left: 0; top: 0; font-size: 11px; color: var(--muted); }
+  .sl-graf button { flex: 1 1 0; min-width: 0; display: grid; grid-template-rows: 1fr 18px; border: 0; background: none; padding: 0; cursor: pointer; color: var(--muted); font: inherit; }
+  .sl-graf button > span { display: flex; flex-direction: column-reverse; justify-content: flex-start; height: 100%; border-bottom: 2px solid var(--line); border-radius: 4px 4px 0 0; overflow: hidden; } .sl-graf button.on > span { background: rgba(168,132,60,.16); border-bottom-color: var(--gold); }
+  .sl-graf .ca { display: block; background: var(--ca); } .sl-graf .on i, .sl-graf i.on { display: block; } .sl-graf i.on { background: var(--on); } .sl-graf small { font-size: 11px; line-height: 18px; }
+  .sl-leg .on::before { background: var(--on); } .sl-leg .ca::before { background: var(--ca); }
+  .sl-due { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .sl-due .card { margin: 0; }
+  @media (max-width: 720px) { .sl-griglia { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sl-due { grid-template-columns: minmax(0, 1fr); } .sl-box > b { font-size: 21px; } }
   /* Natan */
   .nt-stato { display: flex; align-items: center; gap: 8px; font-weight: 700; }
   .nt-stato i { width: 10px; height: 10px; border-radius: 50%; background: #8a94a6; display: inline-block; }
@@ -170,11 +194,12 @@ async function api(path, body) {
   return d;
 }
 
+const SOLDI = { d: null, t: 0, err: "", lavora: false, sel: null, quando: 0 };   // scheda 💶 Soldi: si ricarica al massimo una volta al minuto
 let sessione = store.get("yugo-gest", null);
 let dati = { prenot: [], ordini: [], follower: [] };
 let tab = "oggi";
 
-function logout() { store.del("yugo-gest"); sessione = null; render(); }
+function logout() { store.del("yugo-gest"); sessione = null; SOLDI.d = null; SOLDI.t = 0; render(); }
 
 async function carica() {
   if (!sessione) return;
@@ -273,10 +298,10 @@ function viewHome() {
         <button class="b" id="logout">Esci</button>
       </div>
       <nav>
-        ${["oggi", "ordini", "coupon", "collab", "follower", "eventi", "visite", "calendario", "natan"].map((k) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${{oggi:"📅 Oggi",ordini:"🛵 Ordini",coupon:"🎁 Coupon",collab:"🤝 Collaborazioni",follower:"🔔 Follower",eventi:"🎉 Eventi",visite:"📊 Visite",calendario:"🗓 Calendario",natan:"🤖 Natan"}[k]}</button>`).join("")}
+        ${["oggi", "ordini", "soldi", "coupon", "collab", "follower", "eventi", "visite", "calendario", "natan"].map((k) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${{oggi:"📅 Oggi",ordini:"🛵 Ordini",soldi:"💶 Soldi",coupon:"🎁 Coupon",collab:"🤝 Collaborazioni",follower:"🔔 Follower",eventi:"🎉 Eventi",visite:"📊 Visite",calendario:"🗓 Calendario",natan:"🤖 Natan"}[k]}</button>`).join("")}
       </nav>
     </header>
-    <main>${{oggi: viewOggi, ordini: viewOrdini, coupon: viewCoupon, collab: viewCollab, follower: viewFollower, eventi: viewEventi, visite: viewVisite, calendario: viewCalendario, natan: viewNatan}[tab]()}</main>`;
+    <main>${{oggi: viewOggi, ordini: viewOrdini, soldi: viewSoldi, coupon: viewCoupon, collab: viewCollab, follower: viewFollower, eventi: viewEventi, visite: viewVisite, calendario: viewCalendario, natan: viewNatan}[tab]()}</main>`;
 }
 
 function bindHome() {
@@ -284,6 +309,7 @@ function bindHome() {
   document.querySelectorAll("nav button").forEach((b) => b.onclick = () => { tab = b.dataset.t; render(); });
   if (tab === "oggi" || tab === "calendario") bindOggi();
   if (tab === "ordini") bindOrdini();
+  if (tab === "soldi") bindSoldi();
   if (tab === "coupon") bindCoupon();
   if (tab === "collab") bindCollab();
   if (tab === "follower") bindFollower();
@@ -815,6 +841,82 @@ function viewVisite() {
       ${lingue.map(([l, n]) => `<div class="vg" style="cursor:default"><span>${esc(NOMI[l] || l)}</span><span class="bar"><i style="width:${Math.round(n / totL * 100)}%"></i></span><span><strong>${n}</strong></span></div>`).join("")}</div>` : ""}
     ${viewRecensioni()}
     <p class="hint">Contiamo ogni volta che qualcuno apre il sito: in giallo la prima volta di un telefono, in blu tutte le volte dopo. Senza nomi e senza IP. I dettagli delle visite si cancellano dopo 30 giorni e quelli degli ordini dopo 14, ma prima vengono salvati nello storico (📈 Andamento), che resta per sempre.</p>`;
+}
+
+/* ---------- 💶 Soldi: quanto ha incassato il sito e quando arrivano i soldi di Stripe ---------- */
+const SOLDI_PERM = { rak_balance_read: ["Balance", "Saldo · 余额"], rak_payout_read: ["Payouts", "Bonifici · 提现"] };
+const slE = (n) => "€ " + (Number(n) || 0).toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: "always" });
+const slGiorno = (k) => esc(new Date(k + "T12:00").toLocaleDateString("it-IT", { weekday: "short", day: "numeric", month: "long" }));
+const slZh = (k) => { const [, m, g] = String(k).split("-").map(Number); return `${m || "?"}月${g || "?"}日`; };
+const plur = (n, uno, tanti) => `${Number(n) || 0} ${Number(n) === 1 ? uno : tanti}`;
+async function caricaSoldi(subito) {
+  if (SOLDI.lavora || !sessione || (!subito && SOLDI.t && Date.now() - SOLDI.t < 55e3)) return;
+  SOLDI.lavora = true; SOLDI.t = Date.now();
+  try { SOLDI.d = await api("/gestore/soldi", { token: sessione.token }); SOLDI.err = ""; SOLDI.quando = Date.now(); }
+  catch (e) { if (e.status === 401) { SOLDI.lavora = false; logout(); return toast("Accesso scaduto. Rientra."); } SOLDI.err = e.message; }
+  SOLDI.lavora = false;
+  if (sessione && tab === "soldi") render();
+}
+function bindSoldi() {
+  document.querySelectorAll("[data-soldi-agg]").forEach((b) => b.onclick = () => { b.disabled = true; caricaSoldi(true); });
+  document.querySelectorAll("[data-sg]").forEach((b) => b.onclick = () => { SOLDI.sel = b.dataset.sg; render(); });
+  const rb = document.querySelector("[data-soldi-rimb]");
+  if (rb) rb.onclick = async () => { if (!rb.dataset.sicuro) { rb.dataset.sicuro = "1"; rb.textContent = "Sicuro? Tocca di nuovo · 再点一次确认"; return; } await azione("rimborsi-fatti"); caricaSoldi(true); };
+  caricaSoldi();
+}
+function viewSoldi() {
+  const d = SOLDI.d;
+  if (!d) return SOLDI.err ? `<div class="card"><h3>💶 Non riesco a leggere i conti</h3><p class="meta">${esc(SOLDI.err)}</p><div class="row"><button class="b gold" data-soldi-agg>↻ Riprova · 重试</button></div></div>`
+    : `<div class="empty">💶 Sto contando…<br>正在统计…</div>`;
+  const P = d.periodi || {}, S = d.stripe || {}, ora = new Date(SOLDI.quando || Date.now()).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+  const scat = (t, zh, p = {}, forte) => { const tot = Number(p.tot) || 0, on = Number(p.online) || 0, pc = tot > 0 ? Math.max(0, Math.min(100, on / tot * 100)) : 0;
+    return `<div class="sl-box${forte ? " forte" : ""}"><span class="sl-t">${t} <i>${zh}</i></span><b>${slE(tot)}</b>
+      <span class="sl-bar${tot > 0 ? "" : " zero"}"><i class="on" style="width:${pc}%"></i><i class="ca" style="width:${tot > 0 ? 100 - pc : 0}%"></i></span>
+      <small class="on">💳 ${slE(on)} <u>online</u></small><small class="ca">💵 ${slE(p.cassa)} <u>alla cassa o al rider</u></small>
+      <small class="sl-n">${plur(p.n, "ordine", "ordini")} · ${Number(p.n) || 0}单${p.rimbN ? `<br>↩️ rimborsati ${slE(p.rimb)}` : ""}</small></div>`; };
+  const riga = (ico, tit, zh, nota, v, cl) => `<li${cl ? ` class="${cl}"` : ""}><em>${ico}</em><span><b>${tit}</b> <i>${zh}</i>${nota ? `<small>${nota}</small>` : ""}</span><strong>${slE(v)}</strong></li>`;
+
+  /* 1. quanto è entrato con il sito */
+  const uno = `<div class="sl-testa"><div><h2>💶 Quanto hai fatto con il sito</h2><p class="meta">网站订单收入（外送和自取）</p></div><button class="b" data-soldi-agg>↻ ${ora}</button></div>
+    ${SOLDI.err ? `<p class="nota">⚠️ ${esc(SOLDI.err)} Questi numeri sono delle ${ora}.</p>` : ""}
+    <div class="sl-griglia">${scat("Oggi", "今天", P.oggi, true)}${scat("Questa settimana", "本周", P.settimana)}${scat("Questo mese", "本月", P.mese)}${scat("Mese scorso", "上月", P.scorso)}</div>
+    <p class="hint sl-tav">🍽 I tavoli del ristorante <b>non passano dal sito</b>: qui ci sono solo consegne e ritiri. 店内用餐不在此统计。${d.tavoli && d.tavoli.persone ? `<br>Dal sito questo mese hanno prenotato ${plur(d.tavoli.persone, "persona", "persone")}: <b>stima</b> circa € ${(Number(d.tavoli.stima) || 0).toLocaleString("it-IT", { maximumFractionDigits: 0, useGrouping: "always" })} (20 € a pranzo, 30 € a cena a testa). 仅为估算。` : ""}</p>
+    ${d.daRimborsare ? `<div class="card sl-male"><h3>⚠️ ${plur(d.daRimborsare.n, "ordine annullato non è ancora stato rimborsato", "ordini annullati non sono ancora stati rimborsati")}: ${slE(d.daRimborsare.euro)}</h3><p class="meta">Fate voi il rimborso da Stripe → Pagamenti, poi premete qui sotto.<br>已取消但尚未退款，请在 Stripe → 付款 里手动退款，然后点击下面的按钮。</p><div class="row"><button class="b" data-soldi-rimb>✅ L'ho fatto · 已退款</button></div></div>` : ""}`;
+
+  /* 2. cosa deve ancora arrivare in banca */
+  const mancano = (S.mancano || []).map(String), viaggio = S.viaggio || [], attesa = S.attesa || [];
+  const righe = viaggio.map((x) => riga("🏦", `In banca ${slGiorno(x.g)}`, slZh(x.g), "Bonifico già partito · 已汇出", x.euro, "va"))
+    .concat(S.pronti ? [riga(S.pronti > 0 ? "📤" : "➖", S.pronti > 0 ? "Pronti: partono col prossimo bonifico" : "Da scalare dal prossimo bonifico", S.pronti > 0 ? "可提现，随下次汇款发出" : "将从下次汇款中扣除", S.pronti > 0 ? "In banca di solito 1–3 giorni lavorativi dopo" : "Rimborsi o commissioni più alti degli incassi", S.pronti)] : [])
+    .concat(attesa.map((x) => riga("⏳", `Stripe li sblocca ${slGiorno(x.g)}`, slZh(x.g), `${x.n ? `${plur(x.n, "pagamento", "pagamenti")} · ` : ""}in banca di solito 1–3 giorni lavorativi dopo · ${Number(x.n) || 0}笔，约1–3个工作日后到账`, x.euro)))
+    .concat(S.altri ? [riga("⏳", "In attesa, giorno non ancora deciso", "日期待定", "", S.altri)] : []);
+  const chiave = mancano.length ? `<div class="sl-perm"><h3>🔑 Per vedere ${S.totale == null ? "i soldi di Stripe" : "tutto"} serve un permesso in più alla chiave</h3><p class="meta">要查看 Stripe 款项，密钥还需要以下<b>只读</b>权限</p>
+      <ul>${mancano.map((k) => { const n = Object.prototype.hasOwnProperty.call(SOLDI_PERM, k) ? SOLDI_PERM[k] : null; return `<li>${n ? `<b>${n[0]}</b> (${n[1]})` : `<b>${esc(k.replace(/^rak_/, "").replace(/_(read|write)$/, "").replace(/_/g, " "))}</b>`} → <b>Lettura</b> <code>${esc(k)}</code></li>`; }).join("")}</ul>
+      <ol><li>Apri le chiavi di Stripe con il pulsante qui sotto</li><li>Nella riga della chiave del sito premi <b>⋯</b> → <b>Modifica chiave</b></li><li>Metti su <b>Lettura</b> le voci qui sopra e salva</li></ol>
+      <p class="meta">La chiave resta la stessa: non devi copiare niente. È solo lettura: da qui nessuno può spostare soldi.</p>
+      <div class="row"><a class="b" href="https://dashboard.stripe.com/apikeys" target="_blank" rel="noopener noreferrer">Apri Stripe</a><button class="b gold" data-soldi-agg>↻ Ho fatto, riprova</button></div></div>` : "";
+  const due = `<div class="card sl-arrivo"><h3>🏦 Soldi in arrivo da Stripe <i>Stripe 即将到账</i>${S.prova ? ` <span class="tag att">🧪 prova</span>` : ""}</h3>
+    ${!S.attivo ? `<p class="meta">I pagamenti online non sono accesi. 在线支付未开启。</p>` : `
+      ${S.errore ? `<p class="nota">⚠️ Stripe in questo momento non risponde: i numeri qui sotto possono mancare. Riprova tra poco. Stripe 暂时没有响应。</p>` : ""}
+      ${S.totale != null ? `<p class="sl-grande">${slE(S.totale)}</p><p class="meta">Pagati online dai clienti, commissioni già tolte. 客户在线付款，已扣手续费。</p>` : ""}
+      ${righe.length ? `<ul class="sl-lista">${righe.join("")}</ul>` : S.totale != null && !S.totale ? `<p class="meta">Per ora non c'è niente in arrivo: appena un cliente paga online lo vedi qui, con il giorno. 暂无款项。</p>` : ""}
+      ${chiave}`}</div>`;
+
+  /* 3. gli ultimi 30 giorni */
+  const G = d.giorni || [], max = Math.max(1, ...G.map((g) => Number(g.tot) || 0)), sel = G.find((g) => g.g === SOLDI.sel) || G[G.length - 1];
+  const tre = G.length ? `<div class="card"><h3>📊 Ultimi 30 giorni <i class="sl-zh">近30天</i></h3>
+    <p class="sl-sel"><b>${slGiorno(sel.g)}</b>: <b>${slE(sel.tot)}</b> <span class="meta">${plur(sel.n, "ordine", "ordini")}${sel.tot > 0 ? ` · 💳 ${slE(sel.online)} · 💵 ${slE(sel.tot - sel.online)}` : ""}</span></p>
+    <div class="sl-graf" role="group" aria-label="Incassi del sito giorno per giorno"><span class="sl-max">${slE(max === 1 ? 0 : max)}</span>${G.map((g, i) => { const t = Number(g.tot) || 0, o = Math.min(t, Number(g.online) || 0); return `<button type="button" data-sg="${esc(g.g)}" class="${g.g === sel.g ? "on" : ""}" aria-label="${slGiorno(g.g)}: ${slE(t)}"><span><i class="ca" style="height:${(t - o) / max * 100}%"></i><i class="on" style="height:${o / max * 100}%"></i></span><small>${(G.length - 1 - i) % 5 === 0 ? Number(g.g.slice(8)) : ""}</small></button>`; }).join("")}</div>
+    <div class="leg sl-leg"><span class="on">Pagati online 在线</span><span class="ca">Cassa o rider 现金</span></div></div>` : "";
+
+  /* 4. bonifici arrivati, commissioni, rimborsi */
+  const M = S.mese, quattro = S.attivo && (M || (S.arrivati || []).length || (S.falliti || []).length) ? `
+    ${(S.falliti || []).length ? `<div class="card sl-male"><h3>❌ Bonifico non riuscito <i class="sl-zh">汇款失败</i></h3><ul class="sl-lista">${S.falliti.map((x) => riga("❌", slGiorno(x.g), slZh(x.g), "Controllate i dati della banca su Stripe · 请在 Stripe 检查银行账户", x.euro)).join("")}</ul></div>` : ""}
+    <div class="sl-due">
+      ${S.arrivati ? `<div class="card"><h3>✅ Bonifici già arrivati <i class="sl-zh">已到账</i></h3>${S.arrivati.length ? `<ul class="sl-lista">${S.arrivati.map((x) => riga("✅", slGiorno(x.g), slZh(x.g), "", x.euro)).join("")}</ul>` : `<p class="meta">Ancora nessuno: il primo bonifico di Stripe arriva di solito 7–14 giorni dopo il primo pagamento. 暂无。</p>`}</div>` : ""}
+      ${M ? `<div class="card"><h3>🧾 Questo mese su Stripe <i class="sl-zh">本月 Stripe</i></h3><ul class="sl-lista">
+        ${riga("💳", "Pagati dai clienti", "客户付款", plur(M.n, "pagamento", "pagamenti"), M.incassati)}${riga("✂️", "Commissioni di Stripe", "手续费", "Le trattiene Stripe da ogni pagamento", M.commissioni)}${riga("↩️", "Rimborsati ai clienti", "退款", "", M.rimborsi)}</ul>${S.parziale ? `<p class="hint">Tanti movimenti: conta i più recenti.</p>` : ""}</div>` : ""}
+    </div>` : "";
+  return `<div class="sl">${uno}${due}${tre}${quattro}<p class="hint">Contiamo il giorno in cui arriva l'ordine, senza quelli annullati. La consegna entra nel conto quando il ristorante ne conferma il costo.</p></div>`;
 }
 
 function viewCalendario() {
