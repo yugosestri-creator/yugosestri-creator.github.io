@@ -81,7 +81,7 @@ Non chiedere mai al proprietario di incollarli in chat: se serve cambiarli, li c
 - **Promozioni, follower e social:** `/promo/follow`, `/promo/invito`, `/promo/iscrivi`, `/promo/me`, `/promo/premio`, `/promo/social`, `/segui`.
 - **Collaborazioni:** `/collab/verifica` (il cliente scrive il codice creatore nel carrello), `/collab/dati` (pagina `collabora.html`, con password; 8 errori = blocco di 15 minuti).
 - **Gestore:** `/gestore/login`, `/gestore/sblocca` (dopo 5 errori: manda nel gruppo un codice 🔓 valido 10 minuti, solo per quella connessione, e ridà 5 tentativi; tabella `gestore_sblocco`), `/gestore/nuovo-codice`, `/gestore/dati` (tutti i dati), `/gestore/soldi` (incassi del sito e bonifici di Stripe), `/gestore/azione` ({token, azione, ...} → funzione `gestAzione`).
-- **Natan (AI del Gestore, sul Mac e sul PC fisso):** `/gestore/natan/stato` (chi è acceso e percentuale di scaricamento), `/gestore/natan/chiedi`, `/gestore/natan/job`, `/gestore/natan/abbina` (codice di 8 numeri, 15 minuti, una volta sola, per collegare il Mac), `/natan-pc` e `/natan-mac` (i computer dicono il loro indirizzo; `/natan-mac` con `abbina` dà la chiave al Mac).
+- **Natan (AI del Gestore, sul Mac e sul PC fisso):** `/gestore/natan/stato` (chi è acceso e percentuale di scaricamento), `/gestore/natan/chiedi`, `/gestore/natan/job`, `/gestore/natan/approva` (il «Sì» per collegare il Mac), `/natan-pc` e `/natan-mac` (i computer dicono il loro indirizzo; il Mac chiede di collegarsi con `chiedi` e ritira la sua chiave con `ritira`).
 - **Telegram e servizio:** `/telegram` (webhook), `/setup`, `/diagnosi`.
 - **Carattere:** `/carattere.woff2` (Inter, scaricato e controllato dal nostro server: i clienti non contattano Google Fonts).
 

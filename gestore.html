@@ -142,8 +142,7 @@
   .nt-parere { min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 10px; font-size: 13.5px; }
   .nt-parere > b { display: block; margin-bottom: 4px; font-size: 12px; color: var(--gold); }
   .nt-nota { margin: 8px 0 0; font-size: 12px; color: var(--muted); white-space: pre-line; }
-  .nt-collega { margin: 10px 0; padding: 12px; border: 1px solid var(--gold); border-radius: 12px; } .nt-collega ol { margin: 8px 0 12px; padding-left: 20px; } .nt-collega li { margin: 4px 0; }
-  .nt-cod { margin: 6px 0; font: 700 34px/1.2 ui-monospace, Menlo, monospace; letter-spacing: 2px; text-align: center; user-select: all; }
+  .nt-collega { margin: 10px 0; padding: 12px; border: 1px solid var(--gold); border-radius: 12px; } .nt-collega p { margin: 6px 0 10px; } .nt-collega p:last-child { margin-bottom: 0; }
   .nt-txt { white-space: pre-wrap; } #nt-basta { margin-top: 8px; }
   @media (max-width: 520px) { .nt-modi, .nt-pareri { grid-template-columns: minmax(0, 1fr); } }
   .nt-chi { display: block; font-size: 12px; font-weight: 700; color: var(--gold); margin-bottom: 4px; }
@@ -985,7 +984,7 @@ function bindCalendario() {
    A Natan mandiamo solo numeri e informazioni del sito: mai nomi, telefoni o indirizzi dei clienti. */
 const NT_MODI = { insieme: ["🤝 Insieme", "Rispondono tutti e due, il Mac tiene il meglio"], mac: ["💻 Solo Mac", "Il più veloce"], pc: ["🖥 Solo PC fisso", "Più lento, risposta breve"] };
 const NT_NOME = { mac: "Il Mac", pc: "Il PC fisso" };
-const NT = { stato: "?", mac: {}, pc: {}, guasto: "", log: store.get("yugo-natan-log", []), lavoro: false, prev: null, codice: null, base: null, caldo: {}, basta: null,
+const NT = { stato: "?", mac: {}, pc: {}, guasto: "", log: store.get("yugo-natan-log", []), lavoro: false, prev: null, richiesta: null, base: null, caldo: {}, basta: null,
   modo: NT_MODI[store.get("yugo-natan-modo", "")] ? store.get("yugo-natan-modo", "") : "insieme" };
 const NT_IDEE = [
   "Analizza visite, ordini e prenotazioni e dimmi cosa va bene e cosa no",
@@ -999,17 +998,15 @@ const NT_IDEE = [
 async function ntTrova(zitto) {
   if (!zitto) { NT.stato = "cerco"; ntStato(); }
   NT.ultimo = Date.now();
-  const eraMac = NT.mac.agg || "";
-  try { const d = await api("/gestore/natan/stato", { token: sessione.token }); NT.mac = d.mac || {}; NT.pc = d.pc || {}; NT.guasto = ""; }
+  try { const d = await api("/gestore/natan/stato", { token: sessione.token }); NT.mac = d.mac || {}; NT.pc = d.pc || {}; NT.richiesta = d.richiesta || null; NT.guasto = ""; }
   catch (e) { if (e.status === 401) { logout(); return; } NT.mac = {}; NT.pc = {}; NT.guasto = e.status ? e.message : "Il telefono non ha rete."; }
   NT.stato = NT.mac.on || NT.pc.on ? "on" : "off";
-  if (NT.codice && ((NT.mac.vivo && NT.mac.agg > NT.codice.da) || Date.now() > NT.codice.fine)) { if (NT.mac.vivo && eraMac !== NT.mac.agg) toast("💻 Mac collegato ✓"); NT.codice = null; }
   ntStato(); ntScalda();
 }
 const ntQuando = (x) => { if (!x) return ""; const d = new Date(x), o = d.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }); return iso(d) === iso(new Date()) ? `alle ${o}` : `il ${d.toLocaleDateString("it-IT", { day: "numeric", month: "numeric" })} alle ${o}`; };
 const ntMinuti = (m) => m == null ? "" : m >= 90 ? ` · mancano circa ${Math.round(m / 60)} ore` : ` · mancano circa ${m} minut${m === 1 ? "o" : "i"}`;
 function ntRiga(k) {
-  const x = NT[k], s = x.scarica, giu = s ? `sta scaricando ${esc(s.modello)}: <b>${s.perc}%</b>${ntMinuti(s.minuti)}` : "";
+  const x = NT[k], s = x.scarica, giu = !s ? "" : s.fermo ? "aspetta il Wi-Fi di casa per scaricare il modello (non usa i giga del telefono)" : `sta scaricando ${esc(s.modello)}: <b>${s.perc}%</b>${ntMinuti(s.minuti)}`;
   const [cl, t] = NT.stato === "cerco" || NT.stato === "?" ? ["", "controllo…"]
     : x.on ? ["on", `acceso <span class="meta">· ${esc(x.modello || "")}</span>${giu ? `<br><small class="meta">Intanto ${giu}</small>` : ""}`]
     : giu ? ["ca", giu] : x.vivo ? ["ca", "acceso, sta preparando il modello"]
@@ -1019,24 +1016,22 @@ function ntRiga(k) {
 function ntStato() {
   const el = $("#nt-stato"); if (!el) return;
   el.innerHTML = ntRiga("mac") + ntRiga("pc") + (NT.guasto ? `<p class="meta">⚠️ ${esc(NT.guasto)}</p>` : "");
-  const c = $("#nt-collega"), noto = NT.stato === "on" || NT.stato === "off", da = noto && !NT.guasto && NT.mac.collegato === false;
-  if (c) c.innerHTML = da || NT.codice ? ntCollega() : noto && !NT.guasto && !NT.mac.vivo ? `<details class="nt-bozze"><summary>Il Mac è acceso ma qui risulta spento?</summary><p class="hint" style="margin:6px 0">Aspetta un minuto e premi Ricontrolla. Se non basta, sul Mac apri Download, fai doppio clic su «Installa Natan» e usa un codice nuovo.</p><button class="b" id="nt-rifai">Dammi un codice nuovo</button></details>` : "";
-  $("#nt-codice")?.addEventListener("click", ntCodice);
-  $("#nt-rifai")?.addEventListener("click", ntCodice);
+  const c = $("#nt-collega"), noto = (NT.stato === "on" || NT.stato === "off") && !NT.guasto;
+  if (c) c.innerHTML = NT.richiesta ? ntRichiesta(NT.richiesta) : noto && NT.mac.collegato === false ? `<div class="nt-collega"><b>💻 Collega il Mac</b><p>Sul Mac apri <b>Download</b> e fai doppio clic su <b>Installa Natan</b>. Poi qui compare un pulsante: basta toccare <b>Sì</b>.</p></div>`
+    : noto && !NT.mac.vivo ? `<details class="nt-bozze"><summary>Il Mac è acceso ma qui risulta spento?</summary><p class="hint" style="margin:6px 0">Aspetta un minuto e premi Ricontrolla. Se non basta, sul Mac apri Download e fai doppio clic su «Installa Natan»: rimette a posto tutto.</p></details>` : "";
+  document.querySelectorAll("[data-nt-si]").forEach((b) => b.onclick = () => ntApprova(b.dataset.ntSi === "1"));
   const b = $("#nt-invia"); if (b) b.disabled = NT.stato !== "on" || NT.lavoro;
 }
-/* Il codice usa e getta per collegare il Mac: si scrive una volta nella finestra dell'installazione */
-function ntCollega() {
-  return `<div class="nt-collega"><b>💻 Collega il Mac</b>
-    <ol><li>Sul Mac apri <b>Download</b> e fai doppio clic su <b>Installa Natan</b>.</li><li>Quando chiede il codice, premi qui sotto e scrivi gli 8 numeri.</li></ol>
-    ${NT.codice ? `<p class="nt-cod">${esc(NT.codice.n.slice(0, 4))} ${esc(NT.codice.n.slice(4))}</p><p class="hint">Vale fino alle ${new Date(NT.codice.fine).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}, una volta sola. Non mandarlo a nessuno.</p>` : ""}
-    <button class="b gold" id="nt-codice">${NT.codice ? "Dammi un altro codice" : "Dammi il codice"}</button></div>`;
-}
-async function ntCodice() {
-  const b = $("#nt-codice"); if (b) b.disabled = true;
-  try { const d = await api("/gestore/natan/abbina", { token: sessione.token }); NT.codice = { n: String(d.codice), fine: Date.now() + d.minuti * 60e3, da: new Date().toISOString() }; }
+/* Un Mac chiede di collegarsi: basta un tocco. Se arriva da un'altra rete si confronta il numero scritto sul Mac */
+const ntRichiesta = (r) => `<div class="nt-collega"><b>💻 «${esc(r.nome)}» vuole collegarsi</b>
+    <p>${r.vicino ? "È sulla stessa rete di questo telefono ✓" : `⚠️ Arriva da un'altra rete: tocca Sì solo se è il tuo Mac e se lì c'è scritto il numero <b>${esc(r.numero)}</b>.`}</p>
+    <div class="row"><button class="b gold" data-nt-si="1">✅ Sì, collegalo</button><button class="b" data-nt-si="0">No</button></div></div>`;
+async function ntApprova(si) {
+  const r = NT.richiesta; if (!r) return;
+  document.querySelectorAll("[data-nt-si]").forEach((b) => b.disabled = true);
+  try { await api("/gestore/natan/approva", { token: sessione.token, id: r.id, si }); toast(si ? "💻 Mac collegato ✓" : "Richiesta rifiutata"); }
   catch (e) { if (e.status === 401) { logout(); return; } toast(e.message); }
-  ntStato();
+  NT.richiesta = null; ntTrova(true);
 }
 /* Mentre la scheda è aperta e manca qualcuno (o sta scaricando) ricontrollo da solo ogni 20 secondi */
 setInterval(() => { if (sessione && tab === "natan" && !document.hidden && !NT.lavoro && NT.stato !== "cerco" && (!NT.mac.on || !NT.pc.on || NT.mac.scarica || NT.pc.scarica)) ntTrova(true); }, 20000);
