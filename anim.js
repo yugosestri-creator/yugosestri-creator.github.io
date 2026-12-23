@@ -85,7 +85,7 @@
   }
 
   /* ---------- 4. Comparsa degli elementi mentre scorri ---------- */
-  const REVEAL = ".block, .azione, .fam-b, .avviso-rosso, .formula, .dish, .menu-cat h2, .card, .ticket, .bitem, .view-head, .notice, .hours dt, .hours dd, .chip";
+  const REVEAL = ".block, .block h2, .locale h2, .locale-foto img, .riga, .azione, .fam-b, .avviso-rosso, .formula, .dish, .menu-cat h2, .card, .ticket, .bitem, .view-head, .notice, .hours dt, .hours dd, .chip";
   let io = null;
   function reveal(scope = document) {
     const els = $$(REVEAL, scope).filter((el) => !el.classList.contains("fx-r"));
@@ -99,8 +99,8 @@
       el.style.setProperty("--d", Math.min(n, 10) * 55 + "ms");
       el.classList.add("fx-r"); io.observe(el);
     });
-    // sicurezza: dopo 1,5 s tutto è comunque visibile
-    setTimeout(() => els.forEach((el) => el.classList.add("fx-in")), 1500);
+    // sicurezza: dopo 1,5 s tutto quello che è sullo schermo si vede comunque; il resto si anima quando ci si arriva
+    setTimeout(() => els.forEach((el) => { const r = el.getBoundingClientRect(); if (r.width && r.top < innerHeight) el.classList.add("fx-in"); }), 1500);
   }
 
   /* ---------- 5. Prezzi che contano fino al valore ---------- */

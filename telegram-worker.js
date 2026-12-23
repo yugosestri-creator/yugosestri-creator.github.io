@@ -101,6 +101,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS gestore_codice (id INTEGER PRIMARY KEY CHECK (id = 1), codice TEXT NOT NULL, msgId INTEGER, scade INTEGER NOT NULL, creato INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS gestore_sess (token TEXT PRIMARY KEY, scade INTEGER NOT NULL, creato INTEGER NOT NULL, ip TEXT)`,
   `CREATE TABLE IF NOT EXISTS gestore_tent (ip TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0, blocco INTEGER NOT NULL DEFAULT 0, ultimo INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS gestore_sblocco (ip TEXT PRIMARY KEY, codice TEXT NOT NULL, scade INTEGER NOT NULL, tent INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS eventi (id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, descrizione TEXT, sconto TEXT,
      etichetta TEXT, dal TEXT, al TEXT, eliminato INTEGER NOT NULL DEFAULT 0, creato TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS push_sub (endpoint TEXT PRIMARY KEY, uid TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, creato TEXT NOT NULL)`,
@@ -259,7 +260,7 @@ async function segreto(env) {
   return [...new Uint8Array(h)].slice(0, 16).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-class Errore extends Error { constructor(msg, status = 400) { super(msg); this.status = status; } }
+class Errore extends Error { constructor(msg, status = 400, altro) { super(msg); this.status = status; this.altro = altro; } }
 
 /* ---------------- difese contro scherzi e raffiche ---------------- */
 const RAFFICA = 20;   // richieste di ospiti in 10 minuti, tutti insieme: molte più di una serata piena
@@ -613,6 +614,7 @@ async function pulizia(env) {
     env.DB.prepare("DELETE FROM prenot WHERE data < ?").bind(giornoOraRoma(new Date(ora - 730 * 864e5)).giorno),
     env.DB.prepare("UPDATE follow SET ip = NULL WHERE ip IS NOT NULL AND creato < ?").bind(fa2),
     env.DB.prepare("DELETE FROM gestore_tent WHERE ultimo < ?").bind(ora - 2 * 864e5),
+    env.DB.prepare("DELETE FROM gestore_sblocco WHERE scade < ?").bind(ora),
     env.DB.prepare("DELETE FROM collab_tent WHERE blocco < ?").bind(ora - 864e5)
   ]);
 }
@@ -1482,33 +1484,66 @@ async function gestNuovoCodice(env) {
   return { sendStatus: r.status, sendOk: !!msgId, sendErr: msgId ? null : d, pinErr, chatId: CONFIG.CHAT_ID };
 }
 
-/* Tentativi sbagliati contati per ogni connessione: dopo 5 errori si aspetta 10 minuti (vale per l'accesso e per chiedere un codice nuovo) */
+/* Tentativi sbagliati contati per ogni connessione: dopo 5 errori si aspetta 10 minuti (vale per l'accesso e per chiedere un codice nuovo),
+   oppure si sblocca subito con un codice mandato nel gruppo Telegram. Dopo l'attesa o lo sblocco i tentativi ripartono da 5. */
 async function gestBloccato(env, ip) {
-  const bl = await env.DB.prepare("SELECT * FROM gestore_tent WHERE ip = ?").bind(ip).first();
-  if (bl && bl.blocco > Date.now()) throw new Errore("Troppi tentativi. Riprova tra qualche minuto.", 429);
-  return bl;
+  const bl = await env.DB.prepare("SELECT blocco FROM gestore_tent WHERE ip = ?").bind(ip).first();
+  if (bl && bl.blocco > Date.now()) throw gestAttesa(bl.blocco);
 }
-async function gestSbagliato(env, ip, bl) {
-  const ora = Date.now(), vale = bl && ora - (bl.ultimo || 0) < 24 * 3600e3, n = ((vale && bl.n) || 0) + 1;
-  await env.DB.prepare("INSERT INTO gestore_tent (ip, n, blocco, ultimo) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(ip) DO UPDATE SET n = ?2, blocco = ?3, ultimo = ?4")
-    .bind(ip, n, n >= GEST_TENT_MAX ? ora + GEST_BLOCCO : 0, ora).run();
-  if (n >= GEST_TENT_MAX) await allarmeGestore(env);
+const gestAttesa = (fino) => { const m = Math.max(1, Math.ceil((fino - Date.now()) / 60e3)); return new Errore(`Troppi tentativi sbagliati: aspetta ${m} ${m === 1 ? "minuto" : "minuti"} oppure fatti mandare un codice su Telegram.`, 429, { blocco: m }); };
+/* Conta un errore e dice quanti tentativi restano. In un colpo solo, così tante richieste insieme contano tutte */
+async function gestSbagliato(env, ip) {
+  const ora = Date.now();
+  const n = "CASE WHEN ultimo < ?2 - 86400000 OR (blocco > 0 AND blocco <= ?2) THEN 1 ELSE n + 1 END";
+  const r = await env.DB.prepare(`INSERT INTO gestore_tent (ip, n, blocco, ultimo) VALUES (?1, 1, 0, ?2)
+    ON CONFLICT(ip) DO UPDATE SET n = ${n}, blocco = CASE WHEN blocco > ?2 THEN blocco WHEN (${n}) >= ?3 THEN ?2 + ?4 ELSE 0 END, ultimo = ?2 RETURNING n, blocco`)
+    .bind(ip, ora, GEST_TENT_MAX, GEST_BLOCCO).first();
+  if (r && r.n === GEST_TENT_MAX) await allarmeGestore(env);
+  if (r && r.blocco > ora) throw gestAttesa(r.blocco);
+  return Math.max(0, GEST_TENT_MAX - ((r && r.n) || 1));
 }
+/* Sblocco con Telegram: il codice vale 10 minuti, solo per la connessione che l'ha chiesto. Non fa entrare: ridà solo i tentativi */
+async function gestSblocca(env, body, ip) {
+  const ora = Date.now(), cod = String(body.codice || "").replace(/\D/g, "");
+  const bl = await env.DB.prepare("SELECT blocco FROM gestore_tent WHERE ip = ?").bind(ip).first();
+  if (!bl || bl.blocco <= ora) return { ok: true, libero: true, restano: GEST_TENT_MAX };   // non è (più) bloccato
+  const impronta = (c) => sha(`sblocco|${ip}|${c}|${env.TELEGRAM_TOKEN}`);
+  if (!cod) {
+    const c = await env.DB.prepare("SELECT scade, tent FROM gestore_sblocco WHERE ip = ?").bind(ip).first();
+    if (c && c.scade > ora + 60e3 && c.tent < GEST_TENT_MAX) return { ok: true, mandato: true, gia: true };   // nel gruppo ce n'è già uno buono
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM ospiti_log WHERE ip = 'gestore|sblocco' AND quando > ?").bind(ora - 3600e3).first();
+    if (n && n.n >= 6) throw new Errore("Chiesti troppi codici: aspetta che finiscano i 10 minuti.", 429);
+    await segnaRichiesta(env, "gestore|sblocco");
+    const nuovo = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, "0");
+    await env.DB.prepare("INSERT INTO gestore_sblocco (ip, codice, scade, tent) VALUES (?1, ?2, ?3, 0) ON CONFLICT(ip) DO UPDATE SET codice = ?2, scade = ?3, tent = 0").bind(ip, await impronta(nuovo), ora + GEST_BLOCCO).run();
+    const arrivato = await tg(env, `🔓 CODICE PER SBLOCCARE IL GESTORE\n解锁码（管理页面）\n\n${nuovo}\n\nVale 10 minuti e serve solo a chi ha sbagliato troppe volte la password.\nSe non siete stati voi: non datelo a nessuno e avvisate Kevin.\n\n10 分钟内有效，只用于输错密码太多次后解锁。\n如果不是你们本人操作：不要告诉任何人，并通知 Kevin。`);
+    if (!arrivato) { await env.DB.prepare("DELETE FROM gestore_sblocco WHERE ip = ?").bind(ip).run(); throw new Errore("Telegram in questo momento non risponde: riprova tra poco.", 502); }
+    return { ok: true, mandato: true };
+  }
+  const r = await env.DB.prepare("UPDATE gestore_sblocco SET tent = tent + 1 WHERE ip = ? AND scade > ? AND tent < ? RETURNING codice, tent").bind(ip, ora, GEST_TENT_MAX).first();
+  if (!r) throw new Errore("Questo codice non vale più: fattene mandare un altro.", 400, { nuovo: true });
+  if (!uguali(r.codice, await impronta(cod))) throw new Errore(r.tent >= GEST_TENT_MAX ? "Codice sbagliato troppe volte: fattene mandare un altro." : "Codice sbagliato: guarda l'ultimo messaggio 🔓 nel gruppo.", 400, r.tent >= GEST_TENT_MAX ? { nuovo: true } : null);
+  await env.DB.batch([env.DB.prepare("DELETE FROM gestore_tent WHERE ip = ?").bind(ip), env.DB.prepare("DELETE FROM gestore_sblocco WHERE ip = ?").bind(ip)]);
+  return { ok: true, sbloccato: true, restano: GEST_TENT_MAX };
+}
+/* La password va bene anche se si copia con uno spazio o un a capo in fondo */
+const gestPassword = (env, pw) => !!String(pw || "").trim() && uguali(String(pw).trim(), String(env.ADMIN_PASSWORD).trim());
 /* Qualcuno insiste con password o codice sbagliati: lo diciamo nel gruppo */
 const allarmeGestore = (env) => allarme(env, "gestore", `🚨 Qualcuno ha sbagliato ${GEST_TENT_MAX} volte la password o il codice del Gestore: bloccato per 10 minuti.\nSe non siete stati voi, ditelo subito a Kevin.\n\n🚨 有人连续 ${GEST_TENT_MAX} 次输错管理页面的密码或验证码，已锁定 10 分钟。\n如果不是你们，请马上告诉 Kevin。`);
 const gestImpronta = (token) => sha("gestore|" + token); // nel database resta solo l'impronta: chi lo leggesse non potrebbe entrare
 async function gestLogin(env, body, ip) {
   if (!env.ADMIN_PASSWORD) throw new Errore("Password gestore non impostata su Cloudflare. Aggiungi il segreto ADMIN_PASSWORD.", 503);
   await init(env);
-  const ora = Date.now(), bl = await gestBloccato(env, ip);
-  const pw = String(body.password || "");
+  const ora = Date.now();
+  await gestBloccato(env, ip);
   const cod = String(body.codice || "").replace(/\D/g, "");
   const codRow = await env.DB.prepare("SELECT * FROM gestore_codice WHERE id = 1").first();
-  const okPw = pw && uguali(pw, env.ADMIN_PASSWORD);
+  const okPw = gestPassword(env, body.password);
   const okCod = codRow && uguali(codRow.codice, cod) && codRow.scade > ora;
   if (!okPw || !okCod) {
-    await gestSbagliato(env, ip, bl);
-    throw new Errore(!codRow ? "Codice gestore non ancora pubblicato. Riprova tra poco." : "Password o codice sbagliati.", 401);
+    const restano = await gestSbagliato(env, ip);
+    if (!codRow) throw new Errore("Codice gestore non ancora pubblicato. Riprova tra poco.", 401, { restano });
+    throw new Errore(`Password o codice sbagliati. ${restano === 1 ? "Ti resta 1 tentativo." : `Ti restano ${restano} tentativi.`}`, 401, { restano });
   }
   await env.DB.prepare("DELETE FROM gestore_tent WHERE ip = ?").bind(ip).run();
   const token = randomToken();
@@ -2052,7 +2087,7 @@ async function pagina(request, env, url) {
 
 /* ---------------- router ---------------- */
 // richieste delicate: al massimo 12 al minuto per ogni connessione
-const DELICATE = /^\/($|prenotazione$|ordine($|\/)|otp\/|gestore\/(login|nuovo-codice)$|collab\/|promo\/(follow|social|iscrivi)$|segui$|recensione$|setup$|push\/|natan-(pc|grande)$)/;
+const DELICATE = /^\/($|prenotazione$|ordine($|\/)|otp\/|gestore\/(login|sblocca|nuovo-codice)$|collab\/|promo\/(follow|social|iscrivi)$|segui$|recensione$|setup$|push\/|natan-(pc|grande)$)/;
 export default {
   async fetch(request, env) {
     if (env.TELEGRAM_TOKEN) env = { ...env, TELEGRAM_TOKEN: String(env.TELEGRAM_TOKEN).replace(/\s+/g, "") };
@@ -2127,6 +2162,7 @@ export default {
       if (url.pathname === "/otp/invia") return json(await otpInvia(env, body));
       if (url.pathname === "/otp/verifica") return json(await otpVerifica(env, body));
       if (url.pathname === "/gestore/login") return json(await gestLogin(env, body, ip));
+      if (url.pathname === "/gestore/sblocca") return json(await gestSblocca(env, body, ip));
       if (url.pathname === "/collab/verifica") return json(await collabVerifica(env, body, ip));
       if (url.pathname === "/collab/dati") return json(await collabDati(env, body, ip));
       if (url.pathname === "/diagnosi") return json(await diagnosi(env, body));
@@ -2138,8 +2174,8 @@ export default {
       if (url.pathname === "/gestore/natan/diagnosi") { await gestVerifica(env, body); return json(await natanDiagnosi()); }
       if (url.pathname === "/gestore/nuovo-codice" || url.pathname === "/setup") { // servono solo a chi conosce la password del Gestore
         if (!env.ADMIN_PASSWORD) throw new Errore("Password gestore non impostata su Cloudflare.", 503);
-        const bl = await gestBloccato(env, ip);
-        if (!uguali(body.password, env.ADMIN_PASSWORD)) { await gestSbagliato(env, ip, bl); throw new Errore("Password sbagliata.", 401); }
+        await gestBloccato(env, ip);
+        if (!gestPassword(env, body.password)) { await gestSbagliato(env, ip); throw new Errore("Password sbagliata.", 401); }
         if (url.pathname === "/setup") return json(await setup(env, url));
         const diag = await gestNuovoCodice(env);   // subito un codice nuovo, senza aspettare le 12 ore
         return json({ ok: !!(diag && diag.sendOk), diag });
@@ -2147,7 +2183,7 @@ export default {
       return json({ errore: "Pagina non trovata" }, 404);
     } catch (e) {
       if (!(e instanceof Errore)) console.error(url.pathname, e && e.message);   // si legge su Cloudflare → Osservabilità, senza dati dei clienti
-      return json({ errore: e instanceof Errore ? e.message : "Errore del server. Riprova." }, e.status || 500);
+      return json({ errore: e instanceof Errore ? e.message : "Errore del server. Riprova.", ...(e.altro || {}) }, e.status || 500);
     }
   },
   async scheduled(event, env, ctx) {

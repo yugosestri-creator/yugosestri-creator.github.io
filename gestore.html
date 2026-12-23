@@ -43,8 +43,13 @@
   .top-right { margin-left: auto; display: flex; gap: 6px; }
   .login { max-width: 360px; margin: 60px auto; }
   .login h2 { font-size: 20px; margin: 0 0 10px; }
+  .login form { margin-top: 14px; } .login .field { margin-bottom: 14px; } .login .err { margin: 0 0 8px; }
   .err { color: var(--err); font-size: 14px; min-height: 20px; margin: 6px 0 0; }
   .hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+  .bene { background: #e5f5ec; color: var(--ok); border-radius: 10px; padding: 10px 12px; margin: 0 0 8px; font-weight: 600; font-size: 14px; }
+  .occhio { position: relative; } .occhio input { padding-right: 50px; }
+  .occhio button { position: absolute; right: 2px; top: 0; bottom: 0; width: 46px; border: 0; background: none; font-size: 19px; cursor: pointer; opacity: .55; } .occhio button.on { opacity: 1; }
+  .link { background: none; border: 0; padding: 6px 0; color: var(--gold); font: 600 13px inherit; text-decoration: underline; cursor: pointer; }
   .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--fg); color: #fff; padding: 10px 16px; border-radius: 999px; font-weight: 600; font-size: 14px; opacity: 0; transition: opacity .2s; z-index: 20; }
   .toast.on { opacity: .95; }
   .orari { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
@@ -161,7 +166,7 @@ const store = { get: (k, d) => { try { const v = localStorage.getItem(k); return
 async function api(path, body) {
   const r = await fetch(WORKER + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) { const e = new Error(d.errore || "Errore."); e.status = r.status; throw e; }
+  if (!r.ok) { const e = new Error(d.errore || "Errore."); e.status = r.status; e.dati = d; throw e; }
   return d;
 }
 
@@ -187,36 +192,74 @@ async function azione(az, p = {}) {
   finally { inCorso = false; await carica(); }
 }
 
+/* Accesso: password + codice di Telegram. Dopo 5 errori si aspetta, oppure si sblocca con un altro codice mandato su Telegram */
+const accesso = { pw: "", cod: "", err: "", fino: 0, mandato: false, errSbl: "", ok: "" };
+const bloccatoFinoA = () => Math.max(0, Math.ceil((accesso.fino - Date.now()) / 60e3));
 function viewLogin() {
-  const err = viewLogin.err || "";
+  const min = bloccatoFinoA();
   return `
     <header><div class="wrap"><img src="logo-word.webp" alt="Yugo"><h1>Gestore</h1></div></header>
     <main><div class="login">
-      <div class="card">
+      ${min ? `<div class="card sblocca">
+        <h2>⏳ Troppi tentativi sbagliati</h2>
+        <p>Puoi aspettare <b id="mancano">${min} ${min === 1 ? "minuto" : "minuti"}</b>, oppure sbloccare subito con un codice su Telegram: poi hai di nuovo 5 tentativi.</p>
+        <p class="hint">输错次数太多：可以等 ${min} 分钟，或者用 Telegram 群里的解锁码马上解锁（重新有 5 次机会）。</p>
+        ${accesso.mandato ? `<form id="sf">
+          <div class="field"><label>Codice di sblocco · 解锁码 (messaggio 🔓 nel gruppo Telegram)</label><input id="sc" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required placeholder="123456"></div>
+          <button class="b gold" type="submit" style="width:100%">Sblocca · 解锁</button>
+        </form>
+        <p class="hint"><button class="link" type="button" id="manda">Mandamene un altro · 重新发送</button></p>`
+        : `<button class="b gold" type="button" id="manda" style="width:100%;margin-top:12px">📩 Mandami un codice su Telegram · 发送解锁码</button>`}
+        <p class="err" id="se">${esc(accesso.errSbl)}</p>
+      </div>` : `<div class="card">
         <h2>🔒 Accesso riservato</h2>
-        <p class="hint">Scrivi la password del gestore e il codice di 6 cifre che il bot ha pubblicato nel gruppo Telegram (è spillato in alto).</p>
+        ${accesso.ok ? `<p class="bene">${esc(accesso.ok)}</p>` : ""}
+        <p class="hint">Scrivi la password del gestore e il codice di 6 cifre che il bot ha pubblicato nel gruppo Telegram: è l'<b>ultimo</b> messaggio 🔴 (è spillato in alto).</p>
         <form id="f">
-          <div class="field"><label>Password</label><input type="password" id="pw" autocomplete="current-password" required></div>
-          <div class="field"><label>Codice di 6 cifre (da Telegram)</label><input id="cod" inputmode="numeric" maxlength="6" required placeholder="123456"></div>
-          <p class="err" id="e">${esc(err)}</p>
+          <div class="field"><label for="pw">Password</label><div class="occhio"><input type="password" id="pw" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required value="${esc(accesso.pw)}"><button type="button" id="vedi" aria-label="Mostra la password">👁</button></div></div>
+          <div class="field"><label for="cod">Codice di 6 cifre (da Telegram)</label><input id="cod" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required placeholder="123456" value="${esc(accesso.cod)}"></div>
+          <p class="err" id="e">${esc(accesso.err)}</p>
           <button class="b gold" type="submit" style="width:100%">Entra</button>
         </form>
-      </div>
+      </div>`}
     </div></main>`;
 }
 
+const soloCifre = (el) => el.addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6); });
 function bindLogin() {
+  clearInterval(bindLogin.t);
+  if (bloccatoFinoA()) {   // bloccato: si aggiorna da solo e quando il tempo finisce torna l'accesso
+    bindLogin.t = setInterval(() => { const m = bloccatoFinoA(), el = $("#mancano"); if (sessione || !el) return clearInterval(bindLogin.t); if (!m) { accesso.err = ""; accesso.ok = "Puoi riprovare: hai di nuovo 5 tentativi."; render(); } else el.textContent = m + (m === 1 ? " minuto" : " minuti"); }, 5000);
+    const sblocca = async (codice, b) => {
+      accesso.errSbl = ""; b.disabled = true; b.textContent = "Un attimo…";
+      try {
+        const r = await api("/gestore/sblocca", codice ? { codice } : {});
+        if (r.sbloccato || r.libero) Object.assign(accesso, { fino: 0, mandato: false, err: "", ok: "🔓 Sbloccato: hai di nuovo 5 tentativi. · 已解锁" });
+        else accesso.mandato = true;
+      } catch (ex) { accesso.errSbl = ex.message; if (ex.dati && ex.dati.nuovo) accesso.mandato = false; }
+      render(); const c = $("#sc"); if (c) c.focus();
+    };
+    $("#manda").onclick = (e) => sblocca("", e.target);
+    if ($("#sf")) { soloCifre($("#sc")); $("#sf").addEventListener("submit", (e) => { e.preventDefault(); sblocca($("#sc").value, e.target.querySelector("button")); }); }
+    return;
+  }
   const f = $("#f");
-  $("#cod").addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6); });
+  soloCifre($("#cod"));
+  $("#vedi").onclick = () => { const i = $("#pw"), v = i.type === "password"; i.type = v ? "text" : "password"; $("#vedi").setAttribute("aria-label", v ? "Nascondi la password" : "Mostra la password"); $("#vedi").classList.toggle("on", v); i.focus(); };
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const pw = $("#pw").value, cod = $("#cod").value;
-    $("#e").textContent = ""; const b = f.querySelector("button"); b.disabled = true; b.textContent = "Entro…";
+    const pw = accesso.pw = $("#pw").value, cod = accesso.cod = $("#cod").value;
+    $("#e").textContent = ""; const b = f.querySelector("button[type=submit]"); b.disabled = true; b.textContent = "Entro…";
     try {
       const r = await api("/gestore/login", { password: pw, codice: cod });
       sessione = { token: r.token, scade: r.scade }; store.set("yugo-gest", sessione);
+      Object.assign(accesso, { pw: "", cod: "", err: "", ok: "", fino: 0, mandato: false });
       carica();
-    } catch (ex) { viewLogin.err = ex.message; render(); }
+    } catch (ex) {
+      accesso.err = ex.message; accesso.ok = "";
+      if (ex.dati && ex.dati.blocco) Object.assign(accesso, { fino: Date.now() + ex.dati.blocco * 60e3, mandato: false, errSbl: "", pw: "" });
+      render();
+    }
   });
 }
 

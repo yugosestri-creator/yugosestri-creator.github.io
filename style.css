@@ -1399,3 +1399,48 @@ a, button, label, summary, select { touch-action: manipulation; }
 .voto { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 10px; font-size: 14.5px; color: var(--fg); text-decoration: none; animation: ap-su 1s .25s var(--molla) both; }
 .voto span { opacity: .8; }
 .stelle { font-style: normal; font-size: 16px; letter-spacing: 1px; line-height: 1; background: linear-gradient(90deg, #F6C95B var(--v), rgb(255 255 255 / .32) var(--v)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+/* =====================================================================
+   ANIMAZIONI (23/12/2026): il tavolo di Prenota, i pulsanti che arrivano, le foto del locale
+   ===================================================================== */
+/* il tavolo visto dall'alto: marmo, bordo d'oro, sedie di velluto come nel ristorante */
+.tavolo { --passo: min(46px, calc((100vw - 116px) / 6)); position: relative; height: 172px; margin-top: 12px; border-radius: 22px; overflow: hidden;
+  background: radial-gradient(55% 75% at 50% 46%, rgb(226 194 124 / .2), transparent 72%), linear-gradient(116deg, transparent 30%, rgb(255 255 255 / .08) 30.4%, transparent 31.4%), linear-gradient(63deg, transparent 71%, rgb(255 255 255 / .06) 71.3%, transparent 72.2%), linear-gradient(151deg, transparent 58%, rgb(255 255 255 / .05) 58.2%, transparent 58.8%), #0A0E18; }
+.tv-piano { position: absolute; left: 50%; top: 50%; width: calc(var(--col, 1) * var(--passo) + 26px); height: 68px; margin-top: -34px; transform: translateX(-50%); border-radius: 8px; border: 2px solid #D9B86C;
+  background: linear-gradient(104deg, transparent 22%, rgb(255 255 255 / .2) 22.7%, transparent 24.4%), linear-gradient(69deg, transparent 56%, rgb(255 255 255 / .15) 56.5%, transparent 58%), linear-gradient(135deg, #6A6053, #453E35 52%, #786D5E); box-shadow: 0 12px 26px rgb(0 0 0 / .55), inset 0 0 18px rgb(0 0 0 / .35);
+  transition: width .55s cubic-bezier(.3, 1.45, .5, 1); }
+.tv-posto { position: absolute; left: 50%; top: 50%; width: 0; height: 0; font-style: normal; transform: translateX(calc(var(--x, 0) * var(--passo))); transition: transform .5s cubic-bezier(.3, 1.35, .5, 1); }
+.tv-posto b, .tv-posto u { position: absolute; text-decoration: none; }
+/* sedia: seduta e schienale */
+.tv-posto b { left: -17px; width: 34px; height: 31px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 33'%3E%3Crect x='5' y='2' width='26' height='23' rx='7.500' fill='%23cfbfa7' stroke='%23D9B86C' stroke-width='1.500'/%3E%3Crect x='9' y='5' width='18' height='13' rx='5' fill='%23dccdb6'/%3E%3Cpath d='M2.500 17c1.500 10.500 29.500 10.500 31 0l1.500 2.500c-.5 15-33.500 15-34 0z' fill='%23a3917a' stroke='%23D9B86C' stroke-width='1.400' stroke-linejoin='round'/%3E%3C/svg%3E") 50% 50% / contain no-repeat; filter: drop-shadow(0 5px 6px rgb(0 0 0 / .5)); opacity: 0; transition: transform .4s cubic-bezier(.4, 0, .8, .4), opacity .3s; }
+.tv-posto.giu b { top: 36px; transform: translateY(54px) scale(.6); }
+.tv-posto.su b { top: -67px; transform: translateY(-54px) rotate(180deg) scale(.6); }
+.tv-posto.giu.on b { opacity: 1; transform: none; animation: tv-giu .6s cubic-bezier(.25, 1.5, .5, 1) both; }
+.tv-posto.su.on b { opacity: 1; transform: rotate(180deg); animation: tv-su .6s cubic-bezier(.25, 1.5, .5, 1) both; }
+/* piatto con un nigiri sopra, sul tovagliolo rosso */
+.tv-posto u { left: -12.5px; width: 25px; height: 25px; border-radius: 50%; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Ccircle cx='22' cy='22' r='21' fill='%23fff'/%3E%3Ccircle cx='22' cy='22' r='15.8' fill='none' stroke='%23d9d3c6' stroke-width='1.3'/%3E%3Crect x='10.500' y='17' width='23' height='12.500' rx='6' fill='%23efebe2'/%3E%3Cpath d='M8.800 21.500c2.600-7 23.800-7.400 26.600-.8 1 3.800-1 5.600-3 5.900-6 .9-14.600 1-20.800.1-2.400-.3-3.700-2.200-2.800-5.200z' fill='%23F47F3E'/%3E%3Cpath d='M14.500 16.800l-2.300 9M20.500 15.400l-2.200 11M26.500 15.500l-2.200 11M32 17.400l-2 8.500' stroke='%23FFD2AE' stroke-width='1.700' fill='none'/%3E%3C/svg%3E") 50% 50% / contain no-repeat; box-shadow: 0 2px 6px rgb(0 0 0 / .5); transform: scale(0); transition: transform .25s; }
+.tv-posto.giu u { top: 4px; } .tv-posto.su u { top: -29px; }
+.tv-posto.on u { transform: none; animation: tv-piatto .5s .16s cubic-bezier(.3, 1.9, .5, 1) both; }
+.tavolo.prima .tv-posto.on b { animation-delay: calc(.35s + var(--i) * 90ms); }
+.tavolo.prima .tv-posto.on u { animation-delay: calc(.55s + var(--i) * 90ms); }
+@keyframes tv-giu { from { opacity: 0; transform: translateY(58px) scale(.6); } 40% { opacity: 1; } to { opacity: 1; transform: none; } }
+@keyframes tv-su { from { opacity: 0; transform: translateY(-58px) rotate(180deg) scale(.6); } 40% { opacity: 1; } to { opacity: 1; transform: rotate(180deg); } }
+@keyframes tv-piatto { from { transform: scale(0) rotate(-140deg); } to { transform: none; } }
+.stepper output.salta { animation: salta .38s cubic-bezier(.3, 1.7, .5, 1); }
+@keyframes salta { from { transform: translateY(9px) scale(.6); opacity: .2; } to { transform: none; opacity: 1; } }
+/* giorni e orari arrivano uno dopo l'altro */
+.pick.entra { animation: pick-entra .5s calc(min(var(--i), 14) * 32ms) cubic-bezier(.25, 1.3, .5, 1) both; }
+@keyframes pick-entra { from { opacity: 0; transform: translateY(14px) scale(.86); } to { opacity: 1; transform: none; } }
+.pick { transition: background-color .25s, color .25s, transform .25s cubic-bezier(.3, 1.6, .5, 1); }
+.pick[aria-pressed="true"] { box-shadow: 0 6px 18px rgb(226 194 124 / .28); }
+/* Home: titoli, foto e pulsanti */
+.fx .block h2.fx-r:not(.fx-in), .fx .locale h2.fx-r:not(.fx-in) { transform: translateY(30px); opacity: 0; clip-path: inset(0 0 100% 0); }
+.fx .block h2.fx-r, .fx .locale h2.fx-r { clip-path: inset(-20% -5% -20% -5%); transition: opacity .8s cubic-bezier(.2, .8, .2, 1), transform .9s cubic-bezier(.2, .9, .2, 1), clip-path .9s cubic-bezier(.2, .8, .2, 1); }
+.fx .locale-foto img.fx-r:not(.fx-in) { opacity: 0; transform: translateX(70px) scale(.88) rotate(2.5deg); }
+.fx .locale-foto img.fx-r { transition: opacity .7s cubic-bezier(.2, .8, .2, 1) var(--d, 0ms), transform 1s cubic-bezier(.2, 1.1, .3, 1) var(--d, 0ms); }
+.fx .azione.fx-in svg { animation: ico-salta .75s calc(var(--d, 0ms) + .25s) cubic-bezier(.3, 1.8, .5, 1) both; }
+@keyframes ico-salta { from { transform: scale(.3) rotate(-24deg); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .tavolo *, .pick.entra, .stepper output.salta, .azione svg { animation: none !important; transition: none !important; }
+  .fx .block h2.fx-r, .fx .locale h2.fx-r { clip-path: none !important; }
+}

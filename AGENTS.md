@@ -81,7 +81,7 @@ Non chiedere mai al proprietario di incollarli in chat: se serve cambiarli, li c
 - **Notifiche push:** `/push/chiave`, `/push/iscrivi`, `/push/ordine`.
 - **Promozioni, follower e social:** `/promo/follow`, `/promo/invito`, `/promo/iscrivi`, `/promo/me`, `/promo/premio`, `/promo/social`, `/segui`.
 - **Collaborazioni:** `/collab/verifica` (il cliente scrive il codice creatore nel carrello), `/collab/dati` (pagina `collabora.html`, con password; 8 errori = blocco di 15 minuti).
-- **Gestore:** `/gestore/login`, `/gestore/nuovo-codice`, `/gestore/dati` (tutti i dati), `/gestore/azione` ({token, azione, ...} → funzione `gestAzione`).
+- **Gestore:** `/gestore/login`, `/gestore/sblocca` (dopo 5 errori: manda nel gruppo un codice 🔓 valido 10 minuti, solo per quella connessione, e ridà 5 tentativi; tabella `gestore_sblocco`), `/gestore/nuovo-codice`, `/gestore/dati` (tutti i dati), `/gestore/azione` ({token, azione, ...} → funzione `gestAzione`).
 - **Natan (assistente IA del gestore):** `/gestore/natan/chiedi`, `/gestore/natan/job`, `/gestore/natan/stato`, `/gestore/natan/diagnosi`, `/natan-pc`, `/natan-grande`.
 - **Telegram e servizio:** `/telegram` (webhook), `/setup`, `/diagnosi`.
 - **Carattere:** `/carattere.woff2` (Inter, scaricato e controllato dal nostro server: i clienti non contattano Google Fonts).
@@ -102,7 +102,7 @@ Le colonne nuove si aggiungono in `NUOVE_COLONNE` con `ALTER TABLE ... ADD COLUM
 - **Pagamenti online (Stripe):** il commento «pagamenti online» nel worker spiega tutto il giro. Con una chiave di prova si vedono solo aprendo `yugosestri.com/?provapagamenti=1`. Gli ordini in attesa stanno in `ordini_attesa` e diventano ordini veri (e arrivano su Telegram) solo quando Stripe conferma il pagamento. Se il ristorante annulla un ordine pagato, il rimborso parte da solo.
 - **Modi di pagare:** elenco `METODI` nel worker (carta con Apple Pay e Google Pay, PayPal, Satispay, Revolut, Amazon Pay). Si accendono e si spengono su Stripe → Impostazioni → Pagamenti → Metodi di pagamento: quelli spenti il sito li toglie da solo. PayPal è spento finché Sun non apre un conto PayPal Business.
 - **Mai un supplemento per chi paga con carta** (o con un altro metodo): è vietato dall'art. 62 del Codice del consumo. Un costo di servizio è possibile solo se è uguale per tutti gli ordini.
-- **Sicurezza:** `/setup` e `/gestore/nuovo-codice` vogliono la password; dopo 5 errori l'IP aspetta 10 minuti; nel database delle sessioni del Gestore c'è solo l'impronta; i dati personali vecchi si cancellano in `pulizia`.
+- **Sicurezza:** `/setup` e `/gestore/nuovo-codice` vogliono la password; dopo 5 errori l'IP aspetta 10 minuti oppure si sblocca con un codice mandato su Telegram; nel database delle sessioni del Gestore c'è solo l'impronta; i dati personali vecchi si cancellano in `pulizia`.
 - **Prenotazioni** fino a 3 mesi in anticipo.
 - **Collaborazioni:**
   - ogni creator ha un codice (es. `GIULIA27`), una percentuale sul conto (di base 5,5%), date di inizio e fine, uno sconto in € per il cliente sugli ordini dal sito e "clienti che contano su 10" (`conta`, es. 6 = su ogni 10 clienti ne contano solo 6);
@@ -166,3 +166,5 @@ In alternativa, senza toccare i dati veri: si può caricare `telegram-worker.js`
 - **Indirizzi di consegna:** controllati con ANNCSU (`vie.json`), compresi i numeri civici.
 - **Gestore:** grafici Andamento (giorni/mesi/anni, CSV) e programma follower/social con approvazione del gestore.
 - **23/12, sito nuovo:** dominio yugosestri.com, parte legale (termini, privacy, dati ditta, allergeni), prezzi calcolati dal server, protezioni, pagamenti online pronti ma spenti finché non c'è `STRIPE_KEY`.
+- **Prenota:** il tavolo visto dall'alto (`#b-tavolo`, `drawTavolo` in `app.js`, stile "ANIMAZIONI" in fondo a `style.css`): una sedia e un piatto per persona, il tavolo si allunga.
+- **Foto del locale:** `locale-1, 6, 3, 4, 5.webp` (720×900). Niente foto con i bicchieri: le ha tolte Kevin. Se si cambia una foto va cambiato anche il nome del file (restano in memoria 7 giorni).

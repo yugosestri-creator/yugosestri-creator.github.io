@@ -1919,6 +1919,7 @@ function renderBooking() {
           <output id="b-persone" aria-live="polite"></output>
           <button type="button" id="b-plus" aria-label="Una persona in più">+</button>
         </div>
+        <div class="tavolo prima" id="b-tavolo" aria-hidden="true"><div class="tv-piano"></div>${Array.from({ length: max }, (_, i) => `<i class="tv-posto ${i % 2 ? "su" : "giu"}" style="--i:${i}"><b></b><u></u></i>`).join("")}</div>
         <p class="hint" id="b-big" hidden>Per gruppi di più di ${max} persone chiama il ristorante: ${esc(R.telefono || "")}</p>
       </div>
       <div class="field">
@@ -1947,16 +1948,26 @@ function renderBooking() {
     </form>`;
 
   const out = $("#b-persone"), minus = $("#b-minus"), plus = $("#b-plus");
-  const drawPersone = () => { out.textContent = persone; minus.disabled = persone <= 1; plus.disabled = persone > max; $("#b-big").hidden = persone <= max; $("#b-submit").disabled = persone > max || !$("#b-ora").value; };
-  minus.onclick = () => { persone = Math.max(1, persone - 1); drawPersone(); saveDraft(); };
-  plus.onclick = () => { persone = Math.min(max + 1, persone + 1); drawPersone(); saveDraft(); };
+  /* il tavolo visto dall'alto: una sedia e un piatto per ogni persona, e si allunga quando serve */
+  const tavolo = $("#b-tavolo"), posti = $$(".tv-posto", tavolo);
+  const drawTavolo = () => {
+    const n = Math.min(persone, max), col = Math.max(1, Math.ceil(n / 2));
+    tavolo.style.setProperty("--col", col);
+    posti.forEach((p, i) => { const c = Math.floor(i / 2); p.style.setProperty("--x", c - (Math.max(col, c + 1) - 1) / 2); p.classList.toggle("on", i < n); });
+  };
+  const drawPersone = () => { drawTavolo(); out.textContent = persone; minus.disabled = persone <= 1; plus.disabled = persone > max; $("#b-big").hidden = persone <= max; $("#b-submit").disabled = persone > max || !$("#b-ora").value; };
+  const cambia = (d) => { persone = Math.min(max + 1, Math.max(1, persone + d)); tavolo.classList.remove("prima"); out.classList.remove("salta"); void out.offsetWidth; out.classList.add("salta"); drawPersone(); saveDraft(); };
+  minus.onclick = () => cambia(-1);
+  plus.onclick = () => cambia(1);
 
   /* Giorni: i prossimi giorni aperti come pulsanti, più "Altro giorno" con il calendario */
   const giorniB = []; { const d0 = new Date(); for (let i = 0; i < 21 && giorniB.length < 6; i++) { const d = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + i), iso = isoDate(d), g = slotsFor(iso); if (g && g.some((x) => x.times.length)) giorniB.push(iso); } }
   const drawGiorni = () => {
     const v = $("#b-data").value, altro = v && !giorniB.includes(v);
-    $("#b-giorni").innerHTML = giorniB.map((g) => `<button type="button" class="pick" data-g="${g}" aria-pressed="${g === v}">${esc(chipGiorno(g))}</button>`).join("")
-      + `<button type="button" class="pick" data-g="altro" aria-pressed="${altro}">${altro ? esc(chipGiorno(v)) : "Altro giorno"}</button>`;
+    const box = $("#b-giorni"), b = $$(".pick", box);
+    if (b.length) { b.forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.g === "altro" ? altro : x.dataset.g === v))); b[b.length - 1].textContent = altro ? chipGiorno(v) : "Altro giorno"; return; }
+    box.innerHTML = giorniB.map((g, i) => `<button type="button" class="pick entra" style="--i:${i}" data-g="${g}" aria-pressed="${g === v}">${esc(chipGiorno(g))}</button>`).join("")
+      + `<button type="button" class="pick entra" style="--i:${giorniB.length}" data-g="altro" aria-pressed="${altro}">${altro ? esc(chipGiorno(v)) : "Altro giorno"}</button>`;
   };
   $("#b-giorni").onclick = (e) => {
     const b = e.target.closest("[data-g]"); if (!b) return;
@@ -1977,7 +1988,7 @@ function renderBooking() {
         pick = dinner.times.includes("20:00") ? "20:00" : dinner.times[0];
       }
       sel.value = pick;
-      box.innerHTML = groups.filter((g) => g.times.length).map((g) => `<p class="pick-gr">${esc(g.nome)}</p><div class="pick-grid">${g.times.map((t) => `<button type="button" class="pick" data-t="${t}" aria-pressed="${t === pick}">${t}</button>`).join("")}</div>`).join("");
+      box.innerHTML = groups.filter((g) => g.times.length).map((g) => `<p class="pick-gr">${esc(g.nome)}</p><div class="pick-grid">${g.times.map((t, i) => `<button type="button" class="pick entra" style="--i:${i}" data-t="${t}" aria-pressed="${t === pick}">${t}</button>`).join("")}</div>`).join("");
     }
     drawPersone();
   };
