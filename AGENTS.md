@@ -11,18 +11,23 @@ Il proprietario scrive in italiano e non è un programmatore: rispondigli in ita
 | Pezzo | Dove | Note |
 |---|---|---|
 | Codice di tutto (sito + server) | GitHub: `yugosestri-creator/yugosestri-creator.github.io`, ramo `main` | Un solo repository. |
-| Sito pubblico / app (PWA) | GitHub Pages: https://yugosestri-creator.github.io | Si aggiorna da solo a ogni commit su `main` (1–2 minuti). |
+| Sito pubblico / app (PWA) | **https://yugosestri.com** (dal 23/12/2026), servito da Cloudflare insieme al server | Si aggiorna da solo a ogni commit su `main` (1–2 minuti). |
+| Vecchio indirizzo | GitHub Pages: https://yugosestri-creator.github.io | `dominio.js` porta tutti su yugosestri.com. **Non spegnerlo**: il QR sui tavoli punta a `/pranzo.pdf` lì. |
 | Server ("worker") | Cloudflare Workers, nome `yugo-bot`: https://yugo-bot.yugosestri.workers.dev | File `telegram-worker.js`. Cloudflare lo ripubblica **da solo** a ogni commit su GitHub (config in `wrangler.jsonc`). |
 | Database | Cloudflare D1, nome `yugo`, collegato al worker come `env.DB` | Le tabelle si creano da sole (vedi `SCHEMA` e `NUOVE_COLONNE` in `telegram-worker.js`). |
-| Account clienti (email, Google) | Firebase progetto `yugo-sestri` (Authentication) | Chiavi pubbliche in `config.js`. Domini autorizzati: `yugosestri-creator.github.io`. |
+| Account clienti (email, Google) | Firebase progetto `yugo-sestri` (Authentication) | Chiavi pubbliche in `config.js`. Domini autorizzati: `yugosestri-creator.github.io` (da aggiungere anche `yugosestri.com`: serve solo per il pulsante «Continua» nelle email). |
 | Avvisi al ristorante | Gruppo Telegram tramite il bot | Ordini, prenotazioni, codice del Gestore ogni 12 ore. |
 | Email (codici OTP) | Brevo | Chiave nel segreto `BREVO_KEY`. |
-| Pianificazione | Cron del worker: `0 11,23 * * *` (UTC) | Nuovo codice Gestore, pulizia dati vecchi, riassunti. |
+| Pianificazione | Cron del worker: `0 11,23 * * *` (UTC) e `* * * * *` | Nuovo codice Gestore, pulizia dati vecchi, riassunti; ogni minuto il controllo dei pagamenti online. |
 
-Dominio `yugosestri.com`: **non ancora comprato**. Se viene comprato, bisogna:
-- aggiornare `ORIGINE` (CORS) in `telegram-worker.js`;
-- aggiungere il dominio nei "Domini autorizzati" di Firebase;
-- impostare il dominio personalizzato in GitHub Pages.
+Dominio `yugosestri.com`: comprato il 23/12/2026 su Cloudflare (account yugosestri@gmail.com, intestato a Sun, rinnovo automatico). È collegato al worker `yugo-bot` dal pannello (Domini), con e senza `www`. Accesi: Usa sempre HTTPS, TLS minimo 1.2.
+
+### Come arriva una pagina
+- I file della cartella (tranne quelli in `.assetsignore`) li serve Cloudflare da solo; `_headers` aggiunge le intestazioni di base.
+- Le pagine `.html` e `/` passano prima dal worker (`run_worker_first` in `wrangler.jsonc` → funzione `pagina`), che aggiunge la CSP e le altre protezioni. `gestore.html`, `collabora.html`, `avvia.html` e `404.html` hanno il programma scritto dentro: ricevono un *nonce* nuovo ogni volta.
+- **Se il sito deve parlare con un servizio nuovo** (script, font, immagini, API), bisogna aggiungerlo nella funzione `csp`, altrimenti il browser lo blocca.
+- Indirizzi corti per locandine e QR: `/casa` e `/ordina` → Ordina, `/prenota`, `/menu`, `/pranzo` → PDF, `/gestore`, `/termini`.
+- Il server accetta richieste solo dai siti in `ORIGINI`.
 
 ### Segreti (MAI scriverli nel codice, nei commit o in chat)
 Sono impostati a mano dal proprietario nel pannello Cloudflare del worker (Settings → Variables and Secrets):
@@ -33,6 +38,7 @@ Sono impostati a mano dal proprietario nel pannello Cloudflare del worker (Setti
 - `GOOGLE_SA`
 - `NATAN_MAC_CODICE`
 - `NATAN_PC_KEY`
+- `STRIPE_KEY` (non ancora messo): chiave **limitata** di Stripe, accende i pagamenti online. Permessi: Checkout Sessions = scrittura, Charges and Refunds = scrittura.
 
 Non chiedere mai al proprietario di incollarli in chat: se serve cambiarli, li cambia lui su Cloudflare.
 
@@ -56,9 +62,13 @@ Non chiedere mai al proprietario di incollarli in chat: se serve cambiarli, li c
 | `dati/anncsu_raw.json` | Dati grezzi ANNCSU da cui è stato costruito `vie.json`. |
 | `gestore.html` | **Pannello del Gestore** (pagina a sé). Schede: Oggi, Ordini, Coupon, 🤝 Collaborazioni, Follower, Eventi, Visite (con 📈 Andamento/storico, grafici, CSV), Calendario, Natan. Si entra con il codice che il bot manda su Telegram ogni 12 ore (la password non va mai inserita da un'IA). |
 | `collabora.html` | Pagina per i **collaboratori/creator**: entrano con la loro password e vedono solo visite, persone e guadagno (non i conti dei clienti). |
-| `avvia.html`, `404.html`, `privacy.html` | Pagine di servizio. |
+| `termini.html`, `privacy.html` | Condizioni di vendita e privacy, con i dati della ditta. |
+| `avvia.html`, `404.html` | Pagine di servizio. |
+| `dominio.js` | Porta dal vecchio indirizzo a yugosestri.com. |
+| `finestra.js` | Permette al server di leggere `config.js` (che usa `window`). |
+| `.assetsignore`, `_headers`, `robots.txt`, `sitemap.xml` | File da non pubblicare, intestazioni, Google. |
 | `telegram-worker.js` | **Server** (Cloudflare Worker + D1): API del sito, del Gestore, bot Telegram, cron. |
-| `wrangler.jsonc` | Configurazione del worker (nome, D1, cron). |
+| `wrangler.jsonc` | Configurazione del worker (nome, D1, file del sito, freni alle richieste, cron). |
 | `LEGGIMI.md` | Vecchia guida di installazione iniziale (Firebase, Cloudflare, Telegram). |
 
 ---
@@ -76,7 +86,7 @@ Non chiedere mai al proprietario di incollarli in chat: se serve cambiarli, li c
 - **Telegram e servizio:** `/telegram` (webhook), `/setup`, `/diagnosi`.
 
 ### Tabelle D1
-`prenot`, `ordini`, `coupon`, `fedelta`, `primo_ordine`, `promoter`, `follow`, `eventi`, `push_sub`, `chiavi`, `log_avvisi`, `storico`, `visite`, `recensioni`, `ospiti_log`, `otp`, `gestore_codice`, `gestore_sess`, `gestore_tent`, `collab`, `collab_uso`, `collab_tent`.
+`prenot`, `ordini`, `coupon`, `fedelta`, `primo_ordine`, `promoter`, `follow`, `eventi`, `push_sub`, `chiavi`, `log_avvisi`, `storico`, `visite`, `recensioni`, `ospiti_log`, `otp`, `gestore_codice`, `gestore_sess`, `gestore_tent`, `ordini_attesa`, `collab`, `collab_uso`, `collab_tent`.
 
 Le colonne nuove si aggiungono in `NUOVE_COLONNE` con `ALTER TABLE ... ADD COLUMN`. Gli errori "colonna già esistente" vengono ignorati.
 
@@ -85,14 +95,18 @@ Le colonne nuove si aggiungono in `NUOVE_COLONNE` con `ALTER TABLE ... ADD COLUM
 - **Storico:** `aggiornaStorico` riassume ogni giorno ordini, incasso, prenotazioni e persone (pranzo prima delle 17:00, cena dopo) nella tabella `storico`. Il Gestore stima pranzo €20 e cena €30 a persona.
   - Viene chiamato da `gestDati` e dalla pulizia (cron).
   - La pulizia cancella le visite più vecchie di 30 giorni (`GIORNI_VISITE`) e gli ordini più vecchi di 14 (`GIORNI_ORDINI`), ma **solo dopo** aver salvato lo storico.
-- **Giorni chiusi:** si chiude il martedì (`GIORNI_CHIUSI = [2]`). Le eccezioni di una volta sola vanno messe **in due posti**: `APERTI_EXTRA` / `CHIUSI_EXTRA` nel worker e `apertiExtra` / `chiusiExtra` in `config.js`. L'avviso rosso in home si configura in `config.js` → `avvisoRosso: { fino, titolo, testo }`.
+- **Giorni chiusi, eccezioni e prezzi:** si scrivono **solo in `config.js`** (`giorniChiusi`, `apertiExtra`, `chiusiExtra`, `ordini.consegnaSospesaGiorni`, `menu`, `formule`): il server legge lo stesso file. L'avviso rosso in home si configura in `avvisoRosso: { fino, titolo, testo }`.
+- **Prezzi degli ordini:** li calcola il server da `config.js` (`prezzaRighe`); quelli mandati dal telefono vengono ignorati.
+- **Allergeni:** `config.js` → `allergeni` (numero del piatto → numeri 1–14) e `allergeniNomi`. Compaiono accanto ai piatti e nel riepilogo.
+- **Pagamenti online (Stripe):** il commento «pagamenti online» nel worker spiega tutto il giro. Con una chiave di prova si vedono solo aprendo `yugosestri.com/?provapagamenti=1`. Gli ordini in attesa stanno in `ordini_attesa` e diventano ordini veri (e arrivano su Telegram) solo quando Stripe conferma il pagamento. Se il ristorante annulla un ordine pagato, il rimborso parte da solo.
+- **Sicurezza:** `/setup` e `/gestore/nuovo-codice` vogliono la password; dopo 5 errori l'IP aspetta 10 minuti; nel database delle sessioni del Gestore c'è solo l'impronta; i dati personali vecchi si cancellano in `pulizia`.
 - **Prenotazioni** fino a 3 mesi in anticipo.
 - **Collaborazioni:**
   - ogni creator ha un codice (es. `GIULIA27`), una percentuale sul conto (di base 5,5%), date di inizio e fine, uno sconto in € per il cliente sugli ordini dal sito e "clienti che contano su 10" (`conta`, es. 6 = su ogni 10 clienti ne contano solo 6);
   - il creator vede solo i clienti contati;
   - la password del creator è salvata solo cifrata, quindi si vede una volta sola al momento della creazione;
   - funzioni: `collabValido`, `collabRegistra`, `collabRiepilogo`, `collabDati`, `collabVerifica`; azioni del Gestore `collab-*`.
-- **CORS:** solo da `ORIGINE` (il sito). Da github.com le chiamate al worker sono bloccate.
+- **CORS:** solo dai siti in `ORIGINI`. Da github.com e da altri siti le chiamate al worker sono bloccate.
 
 ---
 
@@ -117,10 +131,12 @@ Il sito è scritto in italiano. `i18n.js` traduce i testi della pagina in en, fr
    - `node --check config.js`
 4. Commit su `main`: il sito si aggiorna in 1–2 minuti e il worker viene ripubblicato da Cloudflare.
 5. Verifica online:
-   - aprire https://yugosestri-creator.github.io;
+   - aprire https://yugosestri.com;
    - provare le chiamate al worker (es. POST `/collab/verifica` con un codice falso deve dare 400 «Codice creatore non valido.»; POST `/gestore/dati` con un token falso deve dare 401).
 
-Test in locale senza toccare i dati veri: si può caricare `telegram-worker.js` in Node con un finto D1 basato su `node:sqlite` e un finto `fetch` per Telegram, poi chiamare `default.fetch(new Request(...), env)` e `default.scheduled(...)`. Il sito si prova servendo la cartella in locale con Playwright e intercettando le chiamate al worker.
+Test in locale come su Cloudflare: `npx wrangler dev` in una **copia** della cartella (con `.dev.vars` finti e gli indirizzi di Telegram, Google e Stripe sostituiti da un finto server).
+
+In alternativa, senza toccare i dati veri: si può caricare `telegram-worker.js` in Node con un finto D1 basato su `node:sqlite` e un finto `fetch` per Telegram, poi chiamare `default.fetch(new Request(...), env)` e `default.scheduled(...)`. Il sito si prova servendo la cartella in locale con Playwright e intercettando le chiamate al worker.
 
 ---
 
@@ -146,3 +162,4 @@ Test in locale senza toccare i dati veri: si può caricare `telegram-worker.js` 
 - **Menu pranzo:** `pranzo.pdf` con QR; i piatti 165, 166 e 170 sono disponibili anche a pranzo.
 - **Indirizzi di consegna:** controllati con ANNCSU (`vie.json`), compresi i numeri civici.
 - **Gestore:** grafici Andamento (giorni/mesi/anni, CSV) e programma follower/social con approvazione del gestore.
+- **23/12, sito nuovo:** dominio yugosestri.com, parte legale (termini, privacy, dati ditta, allergeni), prezzi calcolati dal server, protezioni, pagamenti online pronti ma spenti finché non c'è `STRIPE_KEY`.
