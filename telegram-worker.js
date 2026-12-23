@@ -10,14 +10,19 @@
    Su Cloudflare servono solo due cose:
      - un database D1 collegato con il nome DB   (Settings → Bindings)
      - il segreto TELEGRAM_TOKEN = token del bot  (Settings → Variables and Secrets)
-   Poi apri una volta:  https://<indirizzo-del-worker>/setup
+     - (facoltativo) il segreto STRIPE_KEY: accende i pagamenti online
    ===================================================================== */
+import "./finestra.js";
+import "./config.js"; // menu, prezzi, orari ed eccezioni: gli stessi identici del sito
+
+const RIST = (globalThis.YUGO_CONFIG && globalThis.YUGO_CONFIG.ristorante) || {};
+const DOMINIO = "yugosestri.com";
+const ORIGINI = ["https://" + DOMINIO, "https://www." + DOMINIO, "https://yugosestri-creator.github.io"]; // i siti che possono parlare con questo server
 
 const CONFIG = {
   CHAT_ID: "-1004497012689",                                   // gruppo "Prenotazioni Yugo"
   CHAT_ORDINI: "",                                          // gruppo per gli ordini da casa (vuoto = stesso gruppo)
   FIREBASE_API_KEY: "AIzaSyAEnC8afPxW6XJhdZnfiTTHxZ1qun_MFwc", // pubblica, è la stessa del sito
-  ORIGINE: "https://yugosestri-creator.github.io",
   PREMI: ["una bibita piccola in omaggio", "un dolce in omaggio", "−10% per una persona", "un antipasto in omaggio", "−15% per una persona", "un roll speciale in omaggio", "−20% per una persona", "una cena gratis per una persona", "una cena gratis per una persona + un buono −15% per una persona"]
 };
 /* Buoni che si ricevono a ogni livello. Ogni buono vale per UNA sola persona.
@@ -145,7 +150,11 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS fedelta (uid TEXT PRIMARY KEY, ordini INTEGER NOT NULL DEFAULT 0, buono TEXT NOT NULL DEFAULT 'no', aggiornato TEXT)`,
   `DELETE FROM fedelta WHERE aggiornato < '2026-11-10T23:00:00Z'`,
   // ordini e prenotazioni senza account: per evitare abusi contiamo le richieste di ogni connessione
-  `CREATE TABLE IF NOT EXISTS ospiti_log (ip TEXT NOT NULL, quando INTEGER NOT NULL)`
+  `CREATE TABLE IF NOT EXISTS ospiti_log (ip TEXT NOT NULL, quando INTEGER NOT NULL)`,
+  // ordini in attesa del pagamento online: diventano ordini veri (e arrivano su Telegram) solo quando Stripe conferma i soldi
+  `CREATE TABLE IF NOT EXISTS ordini_attesa (id TEXT PRIMARY KEY, dati TEXT, cent INTEGER NOT NULL, stato TEXT NOT NULL DEFAULT 'attesa',
+     sessione TEXT, pi TEXT, ordine INTEGER, risposta TEXT, lavora INTEGER, creato INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS attesa_stato ON ordini_attesa (stato, creato)`
 ];
 const NUOVE_COLONNE = ["ALTER TABLE storico ADD COLUMN pers_pranzo INTEGER DEFAULT 0", "ALTER TABLE storico ADD COLUMN pers_cena INTEGER DEFAULT 0", "ALTER TABLE visite ADD COLUMN anonimi INTEGER NOT NULL DEFAULT 0", "ALTER TABLE visite ADD COLUMN ritorni INTEGER NOT NULL DEFAULT 0", "ALTER TABLE coupon ADD COLUMN tipo TEXT", "ALTER TABLE coupon ADD COLUMN premio TEXT", "ALTER TABLE ordini ADD COLUMN stato TEXT DEFAULT 'inviato'", "ALTER TABLE ordini ADD COLUMN nome TEXT",
   "ALTER TABLE ordini ADD COLUMN telefono TEXT", "ALTER TABLE ordini ADD COLUMN ora TEXT", "ALTER TABLE ordini ADD COLUMN lang TEXT",
@@ -157,7 +166,8 @@ const NUOVE_COLONNE = ["ALTER TABLE storico ADD COLUMN pers_pranzo INTEGER DEFAU
   "ALTER TABLE ordini ADD COLUMN consegna REAL",
   "ALTER TABLE collab ADD COLUMN sconto REAL NOT NULL DEFAULT 0", "ALTER TABLE collab ADD COLUMN conta INTEGER NOT NULL DEFAULT 10",
   "ALTER TABLE collab_uso ADD COLUMN ordine INTEGER", "ALTER TABLE collab_uso ADD COLUMN contato INTEGER NOT NULL DEFAULT 1",
-  "ALTER TABLE ordini ADD COLUMN creatore TEXT"];
+  "ALTER TABLE ordini ADD COLUMN creatore TEXT",
+  "ALTER TABLE ordini ADD COLUMN pagato REAL", "ALTER TABLE ordini ADD COLUMN pi TEXT", "ALTER TABLE ordini ADD COLUMN rimborso TEXT"];
 let schemaPronto = false;
 async function init(env) {
   if (schemaPronto) return;
@@ -177,6 +187,17 @@ function oraRoma(iso) {
   return { it: `${p.day}/${p.month}/${p.year} alle ${p.hour}:${p.minute}`, zh: `${p.year}年${+p.month}月${+p.day}日 ${p.hour}:${p.minute}` };
 }
 const pulisci = (s, max) => String(s ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, max);
+/* Confronto di password e codici sempre con lo stesso tempo: chi prova a indovinare non impara niente */
+function uguali(a, b) {
+  const x = new TextEncoder().encode(String(a ?? "")), y = new TextEncoder().encode(String(b ?? ""));
+  let d = x.length ^ y.length;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) d |= (x[i] || 0) ^ (y[i] || 0);
+  return d === 0;
+}
+/* Freno alle richieste a raffica (contatori di Cloudflare, vedi wrangler.jsonc → ratelimits) */
+async function troppe(freno, chiave) {
+  try { return !!freno && !(await freno.limit({ key: chiave })).success; } catch { return false; }
+}
 
 async function tg(env, text, chatId) {
   let d = {};
@@ -200,10 +221,12 @@ async function registra(env, tipo, ok, errore) {
   } catch { /* il registro non deve mai bloccare un avviso */ }
 }
 /* Controllo tecnico: il bot vede il gruppo? Ultimi avvisi riusciti o falliti (nessun dato personale) */
-async function diagnosi(env) {
+async function diagnosi(env, body) {
   await init(env);
+  const dentro = body && body.token ? !!(await gestVerifica(env, body)) : false;
   const chiama = (m, p) => fetch(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/${m}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p || {}) }).then((r) => r.json()).catch((e) => ({ ok: false, description: e.message }));
   const [me, chat] = await Promise.all([chiama("getMe"), chiama("getChat", { chat_id: CONFIG.CHAT_ID })]);
+  if (!dentro) return { ok: true, bot: me.ok ? "ok" : "errore", gruppo: chat.ok ? "ok" : "errore" };
   const log = await env.DB.prepare("SELECT quando, tipo, ok, errore FROM log_avvisi ORDER BY id DESC LIMIT 20").all();
   return {
     ok: true, tokenPresente: !!env.TELEGRAM_TOKEN,
@@ -326,29 +349,18 @@ async function prenotazione(env, body, ip) {
 
 
 /* ---------------- ordini da casa ---------------- */
-// Consegna: costo in base ai km in auto dal ristorante (uguale a config.js → ordini.zone)
-const ZONE = { "Fino a 2,5 km": 1, "Da 2,5 a 4 km": 2.5, "Da 4 a 8 km": 3.5, "Da 8 a 15 km": 5, "Oltre 8 km": 5,
-  // nomi vecchi: per chi ha ancora il sito vecchio in memoria (si possono togliere tra qualche giorno)
-  "Sestri Levante": 1, "Riva Trigoso": 2.5, "Casarza Ligure": 3.5, "Moneglia": 5 };
-const ZONA_KM = [[2.5, "Fino a 2,5 km"], [4, "Da 2,5 a 4 km"], [8, "Da 4 a 8 km"], [Infinity, "Da 8 a 15 km"]];
 const MAX_KM = 12.5; // oltre 12,5 km in auto non consegniamo
 const COSTI_CONSEGNA = [[2.5, 1], [4, 2.5], [8, 3.5], [12.5, 5]]; // fino a … km → € (il ristorante sceglie guardando Google Maps)
-// Oltre 8 km niente consegne nelle ore di punta
 // Oltre 6 km niente consegne dalle 19 alle 21 (ora più piena: andata e ritorno = 1 ora). Uguale in config.js → ordini.lontano
 const LONTANO_KM = 6, LONTANO_NO_ORE = [["19:00", "21:00"]];
-const ZONA_NO_ORE = { "Da 8 a 15 km": [["12:30", "14:00"], ["19:30", "21:30"]], "Oltre 8 km": [["12:30", "14:00"], ["19:30", "21:30"]], "Moneglia": [["12:30", "14:00"], ["19:30", "21:30"]] };
-const GIORNI_CHIUSI = [2]; // martedì chiuso
-const APERTI_EXTRA = ["2026-12-08", "2026-12-22", "2026-12-29"], CHIUSI_EXTRA = ["2026-12-09", "2026-12-28"];   // eccezioni di una sola volta (come in config.js)
+const GIORNI_CHIUSI = RIST.giorniChiusi || [2]; // martedì chiuso
+const APERTI_EXTRA = RIST.apertiExtra || [], CHIUSI_EXTRA = RIST.chiusiExtra || [];   // eccezioni di una sola volta: si scrivono solo in config.js
 const chiusoIl = (g) => CHIUSI_EXTRA.includes(g) ? true : APERTI_EXTRA.includes(g) ? false : GIORNI_CHIUSI.includes(new Date(g + "T12:00:00Z").getUTCDay());
-function giornoRoma() {
-  const g = new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Rome", weekday: "short" }).format(new Date());
-  return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(g);
-}
 const FASCE = [["12:00", "14:30"], ["19:00", "22:00"]]; // orari di consegna/ritiro; dopo le 14:30 e le 22:00 niente ordini
 const FASCE_CONSEGNA = [["12:30", "15:00"], ["19:30", "22:45"]]; // ora italiana, estremi inclusi
 const MINIMO = 20;
 const CONSEGNA_SOSPESA = false; // metti true per sospendere le consegne a domicilio
-const CONSEGNA_SOSPESA_GIORNI = ["2026-12-17"]; // giorni singoli senza consegne (come config.js → consegnaSospesaGiorni)
+const CONSEGNA_SOSPESA_GIORNI = (RIST.ordini && RIST.ordini.consegnaSospesaGiorni) || []; // giorni singoli senza consegne: si scrivono solo in config.js
 const GIORNI_AVANTI = 5; // ordini da oggi fino a 5 giorni dopo
 /* Promo di novembre: buono di benvenuto 20% a chi si registra (una volta, SOLO al ristorante),
    10% sul primo ordine da casa, consegna o ritiro (una volta). Il 10% social si mostra alla cassa. */
@@ -535,6 +547,16 @@ async function pulizia(env) {
   await env.DB.prepare("DELETE FROM visite WHERE giorno < ?").bind(limV).run();
   const limO = new Date(Date.now() - GIORNI_ORDINI * 864e5);
   await env.DB.prepare("DELETE FROM ordini WHERE creato < ? AND (data IS NULL OR data < ?)").bind(limO.toISOString(), giornoOraRoma(limO).giorno).run();
+  // dati personali che non servono più: ordini mai pagati (1 giorno), pagati (come gli ordini), prenotazioni (24 mesi), indirizzi IP (2 giorni)
+  const ora = Date.now(), fa2 = new Date(ora - 2 * 864e5).toISOString();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM ordini_attesa WHERE stato = 'scaduto' AND creato < ?").bind(ora - 864e5),
+    env.DB.prepare("DELETE FROM ordini_attesa WHERE creato < ?").bind(ora - GIORNI_ORDINI * 864e5),
+    env.DB.prepare("DELETE FROM prenot WHERE data < ?").bind(giornoOraRoma(new Date(ora - 730 * 864e5)).giorno),
+    env.DB.prepare("UPDATE follow SET ip = NULL WHERE ip IS NOT NULL AND creato < ?").bind(fa2),
+    env.DB.prepare("DELETE FROM gestore_tent WHERE ultimo < ?").bind(ora - 2 * 864e5),
+    env.DB.prepare("DELETE FROM collab_tent WHERE blocco < ?").bind(ora - 864e5)
+  ]);
 }
 /* Ogni notte: quante persone sono entrate nel sito il giorno prima */
 async function riassuntoVisite(env, quando) {
@@ -555,15 +577,39 @@ async function riassuntoVisite(env, quando) {
   ].filter((r) => r !== null).join("\n"));
 }
 
-async function ordine(env, body, ip) {
+/* Prezzi: contano SOLO quelli del menu (config.js). Il telefono del cliente dice quali piatti vuole, non quanto costano:
+   così nessuno può mandare un ordine con un prezzo inventato. */
+const PIATTI = new Map((RIST.menu || []).filter((c) => !c.soloRistorante).flatMap((c) => c.piatti || []).filter((p) => p.n != null && p.prezzo != null).map((p) => [p.n, p]));
+const FAMILY = (RIST.formule || []).map((f, i) => ({ i, nome: f.nome, prezzo: f.prezzo, piatti: parseInt(f.quando, 10) || 0 }));
+const nomePiatto = (s) => String(s ?? "").replace(/\*/g, "").replace(/\s{2,}/g, " ").replace(/\s+([,.])/g, "$1").trim().slice(0, 80);
+function prezzaRighe(grezze) {
+  const voci = (Array.isArray(grezze) ? grezze : []).slice(0, 60).map((r) => ({
+    n: r && Number.isInteger(r.n) ? r.n : null, nome: pulisci(r && r.nome, 80), q: Math.max(0, Math.min(20, parseInt(r && r.q, 10) || 0))
+  })).filter((r) => r.q > 0 && (r.n != null || r.nome));
+  if (!voci.length) throw new Errore("L'ordine è vuoto");
+  const vecchio = () => new Errore("Il menu è cambiato: ricarica la pagina e rifai l'ordine.", 409);
+  const senzaNumero = voci.filter((r) => r.n == null);   // solo il menu Family (F1…F4) non ha il numero
+  const F = senzaNumero.length === 1 ? FAMILY.find((f) => f.nome === senzaNumero[0].nome) : null;
+  if (senzaNumero.length && !F) throw vecchio();
+  const piatti = voci.filter((r) => r.n != null).map((r) => {
+    const p = PIATTI.get(r.n); if (!p) throw vecchio();
+    return { n: r.n, nome: nomePiatto(p.nome), q: r.q, prezzo: F ? 0 : p.prezzo };
+  });
+  if (!F) return piatti;
+  const quanti = (nums) => piatti.filter((r) => nums.includes(r.n)).reduce((a, r) => a + r.q, 0);
+  if (piatti.reduce((a, r) => a + r.q, 0) > F.piatti) throw new Errore(`Con il menu ${F.nome} si scelgono ${F.piatti} piatti.`);
+  if (F.i === 0 && quanti(RIST.familyNonF1 || [])) throw new Errore("Con il menu F1 non ci sono sashimi, carpaccio e special roll.");
+  for (const [tipo, nums] of Object.entries(RIST.familyLimite || {})) if (quanti(nums) > F.i) throw new Errore(`Con questo menu ${tipo} al massimo ${F.i}.`);
+  if (piatti.some((r) => (RIST.familyUnaVolta || []).includes(r.n) && r.q > 1)) throw new Errore("Questo piatto si ordina una volta sola.");
+  return [{ n: null, nome: F.nome, q: 1, prezzo: F.prezzo }, ...piatti];
+}
+
+/* 1) Controlla l'ordine e calcola il totale. Non salva niente. */
+async function controllaOrdine(env, body, ip) {
   const u = await utenteOOspite(env, body, ip);
   const consegna = body.modo === "consegna";
   if (consegna && CONSEGNA_SOSPESA) throw new Errore("Le consegne a domicilio sono temporaneamente sospese. Puoi ordinare da asporto e ritirare da noi.");
-  const righe = (Array.isArray(body.righe) ? body.righe : []).slice(0, 60).map((r) => ({
-    n: Number.isInteger(r.n) ? r.n : null, nome: pulisci(r.nome, 80),
-    q: Math.max(0, Math.min(20, parseInt(r.q, 10) || 0)), prezzo: Math.max(0, Math.min(200, Number(r.prezzo) || 0))
-  })).filter((r) => r.q > 0 && r.nome);
-  if (!righe.length) throw new Errore("L'ordine è vuoto");
+  const righe = prezzaRighe(body.righe);
   const o = {
     nome: pulisci(body.nome, 80), telefono: pulisci(body.telefono, 30), note: pulisci(body.note, 400),
     indirizzo: pulisci(body.indirizzo, 160), zona: pulisci(body.zona, 40), ora: /^\d{2}:\d{2}$/.test(body.ora) ? body.ora : "",
@@ -573,11 +619,10 @@ async function ordine(env, body, ip) {
   if (!o.nome || o.telefono.replace(/\D/g, "").length < 8) throw new Errore("Servono nome e telefono");
   if (!o.ora) throw new Errore("Scegli l'orario");
   // Giorno: oggi oppure fino a GIORNI_AVANTI giorni dopo (ora italiana)
-  const oggiR = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome" }).format(new Date());
+  const oggiR = oggiRomaISO();
   const data = /^\d{4}-\d{2}-\d{2}$/.test(body.data || "") ? body.data : oggiR;
-  const diff = Math.round((Date.parse(data + "T00:00:00Z") - Date.parse(oggiR + "T00:00:00Z")) / 86400e3);
-  if (diff < 0 || diff > GIORNI_AVANTI) throw new Errore(`Si può ordinare da oggi fino a ${GIORNI_AVANTI} giorni dopo.`);
-  const dow = new Date(data + "T12:00:00Z").getUTCDay();
+  const diff = giorniDaOggi(data);
+  if (!(diff >= 0 && diff <= GIORNI_AVANTI)) throw new Errore(`Si può ordinare da oggi fino a ${GIORNI_AVANTI} giorni dopo.`);
   if (consegna && CONSEGNA_SOSPESA_GIORNI.includes(data)) throw new Errore("Quel giorno non facciamo consegne a domicilio: puoi ordinare da asporto e ritirare da noi.");
   if (chiusoIl(data)) throw new Errore(diff ? "Quel giorno siamo chiusi: scegli un altro giorno." : "Oggi siamo chiusi: gli ordini riaprono domani.");
   const ora = minutiRoma();
@@ -588,90 +633,275 @@ async function ordine(env, body, ip) {
       : FASCE.some(([a, b]) => ora <= minuti(b) && minuti(o.ora) >= minuti(a) && minuti(o.ora) <= minuti(b) + 30 && minuti(o.ora) >= ora + 15);
   if (!dentro) throw new Errore(consegna ? "Orario non disponibile. Consegne dalle 12:30 alle 15:00 e dalle 19:30 alle 22:45." : "Orario non disponibile. Si ordina dalle 12:00 alle 14:30 e dalle 19:00 alle 22:00");
   const sub = Math.round(righe.reduce((a, r) => a + r.q * r.prezzo, 0) * 100) / 100;
-  // Consegna: il costo lo conferma il ristorante dopo aver guardato la distanza su Google Maps (Gestore o /consegna su Telegram)
-  const costo = 0;
+  // Il costo della consegna non è nel totale: lo chiede il rider quando arriva (da € 1 a € 5 in base ai km)
   if (consegna) {
     if (o.indirizzo.length < 5) throw new Errore("Manca l'indirizzo");
     if (sub < MINIMO) throw new Errore(`Per la consegna l'ordine minimo è ${eur(MINIMO)}`);
   }
-  // distanza calcolata dal sito: se la fascia scelta è più economica, lo segnaliamo al ristorante
   if (consegna && o.km != null && o.km > MAX_KM) throw new Errore(`Consegniamo fino a 12,5 km dal ristorante: il tuo indirizzo è a circa ${String(o.km).replace(".", ",")} km. Puoi scegliere il ritiro.`);
   const lontano = consegna && o.km != null && Number(o.km) > LONTANO_KM;
   if (lontano && LONTANO_NO_ORE.some(([a, b]) => minuti(o.ora) >= minuti(a) && minuti(o.ora) < minuti(b)))
     throw new Errore(`Sei a più di ${LONTANO_KM} km: dalle 19:00 alle 21:00 non consegniamo così lontano. Scegli un orario dopo le 21:00 o chiamaci prima delle 19:00.`);
-  const fasciaKm = null;
-  const kmTesto = fasciaKm ? `🛣 circa ${String(o.km).replace(".", ",")} km in auto${o.trovato ? ` (${o.trovato})` : ""}`
-    : consegna && o.paese ? `🛣 Via non trovata sulla mappa: costo calcolato dal paese «${o.paese}». Controlla l'indirizzo.` : null;
-  const kmAvviso = fasciaKm && ZONE[fasciaKm] > ZONE[o.zona] ? `⚠️ Il cliente ha scelto «${o.zona}» ma la distanza calcolata è nella fascia «${fasciaKm}» (${eur(ZONE[fasciaKm])}): controlla l'indirizzo.` : null;
   const recenti = await env.DB.prepare("SELECT COUNT(*) AS n FROM ordini WHERE uid = ? AND creato > ?")
     .bind(u.uid, new Date(Date.now() - 12 * 3600e3).toISOString()).first();
   if (recenti && recenti.n >= 5) throw new Errore("Hai già inviato diversi ordini oggi: per altri chiama il ristorante", 429);
-  // Buono fedeltà 20% (se ce l'ha), altrimenti 10% su ogni ordine fatto dal sito durante la promo
+  // Buono fedeltà 20% (se ce l'ha), altrimenti 10% sul primo ordine fatto dal sito durante la promo
   let sconto = null;
-  const inPromo = promoScontiAttiva(); // dall'11 al 22 novembre
-  const usaBuono = inPromo ? await env.DB.prepare(`UPDATE fedelta SET buono = 'usato', aggiornato = ? WHERE uid = ? AND buono = 'valido'`).bind(adessoISO(), u.uid).run() : null;
-  if (usaBuono && usaBuono.meta && usaBuono.meta.changes === 1) sconto = { tipo: "fedelta", perc: FEDELTA.perc, it: "Buono fedeltà", zh: "会员优惠券" };
-  else if (promoScontiAttiva() && !(await giaOrdinato(env, u.uid))) sconto = { tipo: "primo", perc: PROMO_SCONTI.online, it: "Sconto primo ordine", zh: "首单优惠" };
+  if (promoScontiAttiva()) {
+    if ((await fedeltaDi(env, u.uid)).buono === "valido") sconto = { tipo: "fedelta", perc: FEDELTA.perc, it: "Buono fedeltà", zh: "会员优惠券" };
+    else if (!(await giaOrdinato(env, u.uid))) sconto = { tipo: "primo", perc: PROMO_SCONTI.online, it: "Sconto primo ordine", zh: "首单优惠" };
+  }
   const meno = sconto ? Math.round(sub * sconto.perc) / 100 : 0;
   // codice creatore (collaborazioni): sconto fisso in euro per il cliente
   const cr = body.codice ? await collabValido(env, body.codice, data) : null;
   const menoCr = cr ? Math.min(cr.sconto || 0, Math.round((sub - meno) * 100) / 100) : 0;
-  const tot = Math.round((sub - meno - menoCr + costo) * 100) / 100;
-  const ins = await env.DB.prepare("INSERT INTO ordini (uid, email, totale, creato, nome, telefono, ora, lang, data, sconto, righe, modo, indirizzo, zona, note, creatore) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .bind(u.uid, u.email, tot, adessoISO(), o.nome, o.telefono, o.ora, pulisci(body.lang, 5) || "it", data, sconto ? `${sconto.perc}% ${sconto.tipo}` : null,
-      JSON.stringify(righe), consegna ? "consegna" : "ritiro", consegna ? o.indirizzo : "", consegna ? o.zona : "", o.note, cr ? cr.codice : null).run();
+  const tot = Math.round((sub - meno - menoCr) * 100) / 100;
+  return { u: { uid: u.uid, email: u.email || "" }, o, righe, consegna, data, sub, sconto, meno, menoCr, tot, lontano, lang: pulisci(body.lang, 5) || "it",
+    cr: cr ? { id: cr.id, codice: cr.codice, perc: cr.perc, conta: cr.conta } : null };
+}
+const giorniDaOggi = (data) => Math.round((Date.parse(data + "T00:00:00Z") - Date.parse(oggiRomaISO() + "T00:00:00Z")) / 86400e3);
+
+/* 2) Salva l'ordine e restituisce il numero. pag = pagamento online già incassato (oppure niente: si paga alla consegna o alla cassa) */
+async function salvaOrdine(env, d, pag) {
+  const { u, o, righe, consegna, data, sconto, tot, cr } = d;
+  const ins = await env.DB.prepare("INSERT INTO ordini (uid, email, totale, creato, nome, telefono, ora, lang, data, sconto, righe, modo, indirizzo, zona, note, creatore, pagato, pi) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(u.uid, u.email, tot, adessoISO(), o.nome, o.telefono, o.ora, d.lang, data, sconto ? `${sconto.perc}% ${sconto.tipo}` : null,
+      JSON.stringify(righe), consegna ? "consegna" : "ritiro", consegna ? o.indirizzo : "", consegna ? o.zona : "", o.note, cr ? cr.codice : null, pag ? pag.euro : null, pag ? pag.pi : null).run();
   const numero = ins.meta && ins.meta.last_row_id;
   await env.DB.prepare(`INSERT OR IGNORE INTO primo_ordine (uid, ordine, creato) VALUES (?, ?, ?)`).bind(u.uid, numero, adessoISO()).run();
+  if (sconto && sconto.tipo === "fedelta") await env.DB.prepare(`UPDATE fedelta SET buono = 'usato', aggiornato = ? WHERE uid = ? AND buono = 'valido'`).bind(adessoISO(), u.uid).run();
+  return numero;
+}
 
-  const [yy, mm, dd] = data.split("-").map(Number);
+/* 3) Il messaggio per il gruppo Telegram, in italiano e in cinese */
+function testoOrdine(d, numero, pag) {
+  const { u, o, righe, consegna, data, sub, sconto, meno, menoCr, tot, lontano, cr } = d;
+  const [yy, mm, dd] = data.split("-").map(Number), dow = new Date(data + "T12:00:00Z").getUTCDay(), diff = giorniDaOggi(data);
   const quando = diff ? `📅 ${GIORNI[dow].toUpperCase()} ${dd} ${MESI[mm - 1]} alle ${o.ora}` : `Oggi alle ${o.ora}`;
   const quandoZh = diff ? `${mm}月${dd}日 ${ZH_GIORNI[dow]} ${o.ora}` : `今天 ${o.ora}`;
   const lista = righe.map((r) => `${r.q}× ${r.n != null ? r.n + " " : ""}${r.nome} — ${eur(r.q * r.prezzo)}`);
   const t = oraRoma();
+  const tardi = pag && !diff && minuti(o.ora) < minutiRoma() + 10;   // ha pagato quando mancava poco all'orario scelto
   const it = [
-    consegna ? `🛵 NUOVO ORDINE n. ${numero} – CONSEGNA` : `🥡 NUOVO ORDINE n. ${numero} – RITIRO`, "",
+    pag && pag.prova ? "🧪 PROVA DEL SITO – NON PREPARARE (nessun pagamento vero)" : null,
+    consegna ? `🛵 NUOVO ORDINE n. ${numero} – CONSEGNA` : `🥡 NUOVO ORDINE n. ${numero} – RITIRO`,
+    pag ? `💳 GIÀ PAGATO ONLINE ${eur(pag.euro)}` : null, "",
     `👤 ${o.nome}`, `📞 ${o.telefono}`,
     consegna ? `📍 ${o.indirizzo}` : "📍 Ritiro al ristorante",
     lontano ? `🚩 OLTRE ${LONTANO_KM} KM: circa ${String(o.km).replace(".", ",")} km${o.trovato ? ` (${o.trovato})` : ""}` : null,
-    kmTesto, kmAvviso,
+    consegna && o.paese ? `🛣 Via non trovata sulla mappa: costo calcolato dal paese «${o.paese}». Controlla l'indirizzo.` : null,
     consegna && o.indirizzo ? `🗺 Google Maps: https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${encodeURIComponent(/liguria|italia/i.test(o.indirizzo) ? o.indirizzo : o.indirizzo + ", Liguria, Italia")}` : null,
-    `🕗 ${quando}`, "", ...lista, "",
+    `🕗 ${quando}`, tardi ? "⚠️ Ha pagato all'ultimo: chiamalo se per quell'ora non ce la fate." : null, "", ...lista, "",
     consegna || sconto ? `Piatti ${eur(sub)}${sconto ? ` − ${sconto.it.toLowerCase()} ${sconto.perc}% (${eur(meno)})` : ""}${consegna ? " + consegna (la chiede il rider)" : ""}` : null,
     sconto ? `🎉 ${sconto.it.toUpperCase()} ${sconto.perc}% GIÀ CALCOLATO` : null,
     cr ? `🤝 CODICE CREATORE ${cr.codice}${menoCr ? ` − ${eur(menoCr)} GIÀ CALCOLATO` : ""}` : null,
-    consegna ? `💶 TOTALE ${eur(tot)} + consegna – paga alla consegna` : `💶 TOTALE ${eur(tot)} – paga alla cassa`,
+    pag ? (consegna ? `💳 PAGATO ONLINE ${eur(pag.euro)}: chiedi SOLO la consegna` : `💳 PAGATO ONLINE ${eur(pag.euro)}: niente da incassare`)
+      : consegna ? `💶 TOTALE ${eur(tot)} + consegna – paga alla consegna` : `💶 TOTALE ${eur(tot)} – paga alla cassa`,
     consegna ? `🛵 Consegna da chiedere al cliente quando arrivi: € 1 fino a 2,5 km · € 2,50 fino a 4 km · € 3,50 fino a 8 km · € 5 fino a 12,5 km${o.km != null ? ` (il sito ha calcolato circa ${String(o.km).replace(".", ",")} km)` : ""}` : null,
     o.note ? `📝 ${o.note}` : null, u.email ? `✉️ ${u.email}` : "👤 Ordine senza account", `⏱ Inviato il ${t.it}`
   ];
   const zh = [
-    consegna ? `🛵 新订单 ${numero}号 – 外送` : `🥡 新订单 ${numero}号 – 自取`, "",
+    pag && pag.prova ? "🧪 网站测试 – 不要准备（没有真实付款）" : null,
+    consegna ? `🛵 新订单 ${numero}号 – 外送` : `🥡 新订单 ${numero}号 – 自取`,
+    pag ? `💳 已在线付款 ${eur(pag.euro)}` : null, "",
     `👤 姓名：${o.nome}`, `📞 电话：${o.telefono}`,
     consegna ? `📍 地址：${o.indirizzo}` : "📍 到店自取",
     lontano ? `🚩 超过 ${LONTANO_KM} 公里：约 ${o.km} 公里` : null,
-    fasciaKm ? `🛣 约 ${o.km} 公里${kmAvviso ? `（⚠️ 应为「${fasciaKm}」${eur(ZONE[fasciaKm])}，请核对地址）` : ""}` : consegna && o.paese ? `🛣 地图上找不到这条街：按城镇「${o.paese}」计算配送费，请核对地址。` : null,
-    `🕗 时间：${quandoZh}`, "", ...lista, "",
+    consegna && o.paese ? `🛣 地图上找不到这条街：按城镇「${o.paese}」计算配送费，请核对地址。` : null,
+    `🕗 时间：${quandoZh}`, tardi ? "⚠️ 付款时离取餐/送餐时间很近：来不及请打电话给顾客。" : null, "", ...lista, "",
     consegna || sconto ? `菜品 ${eur(sub)}${sconto ? ` − ${sconto.zh} ${sconto.perc}%（${eur(meno)}）` : ""}${consegna ? " + 配送费（待确认）" : ""}` : null,
     sconto ? `🎉 ${sconto.zh} ${sconto.perc}%（已计算在内）` : null,
     cr ? `🤝 合作者代码 ${cr.codice}${menoCr ? ` − ${eur(menoCr)}（已计算在内）` : ""}` : null,
-    `💶 合计 ${eur(tot)}${consegna ? " + 配送费" : ""}（${consegna ? "送达时付款" : "取餐时付款"}）`,
+    pag ? (consegna ? `💳 已在线付款 ${eur(pag.euro)}：只收配送费` : `💳 已在线付款 ${eur(pag.euro)}：取餐时不用再收钱`)
+      : `💶 合计 ${eur(tot)}${consegna ? " + 配送费" : ""}（${consegna ? "送达时付款" : "取餐时付款"}）`,
     consegna ? `🛵 送达时向顾客收取配送费：2.5公里内 €1 · 4公里内 €2.5 · 8公里内 €3.5 · 12.5公里内 €5` : null,
     o.note ? `📝 备注：${o.note}` : null, `⏱ 提交时间：${t.zh}`
   ];
-  const testo = [...it, "", "— — — — — — —", "", ...zh, "", `🔁 Per annullarlo / 取消：/annulla O${numero}`].filter((r) => r !== null).join("\n");
-  if (!(await tg(env, testo, CONFIG.CHAT_ORDINI || CONFIG.CHAT_ID))) {
-    if (sconto && sconto.tipo === "fedelta") await env.DB.prepare(`UPDATE fedelta SET buono = 'valido' WHERE uid = ?`).bind(u.uid).run();
-    throw new Errore("Non siamo riusciti a inviare l'ordine. Chiama il ristorante.", 502);
-  }
+  return [...it, "", "— — — — — — —", "", ...zh, "", `🔁 Per annullarlo / 取消：/annulla O${numero}`].filter((r) => r !== null).join("\n");
+}
+
+/* 4) Dopo che il gruppo è stato avvisato: collaborazioni e carta fedeltà. Restituisce la risposta per il sito */
+async function chiudiOrdine(env, d, numero, pag) {
+  const { u, o, sconto, meno, menoCr, tot, cr, data } = d;
   if (cr) await collabRegistra(env, cr, { giorno: data, importo: tot, persone: 1, nota: `Ordine n. ${numero}`, ordine: numero }).catch(() => {});
-  // carta fedeltà (solo dall'11 al 22 novembre): conta l'ordine; al 5° ordine si sblocca il buono del 20% (uno solo)
+  // carta fedeltà (solo nei giorni della promo): conta l'ordine; al 5° si sblocca il buono del 20% (uno solo)
+  const inPromo = promoScontiAttiva();
   if (inPromo) await env.DB.prepare(`INSERT INTO fedelta (uid, ordini, buono, aggiornato) VALUES (?, 1, 'no', ?) ON CONFLICT (uid) DO UPDATE SET ordini = ordini + 1, aggiornato = excluded.aggiornato`).bind(u.uid, adessoISO()).run();
   const sblocca = inPromo ? await env.DB.prepare(`UPDATE fedelta SET buono = 'valido' WHERE uid = ? AND buono = 'no' AND ordini >= ?`).bind(u.uid, FEDELTA.ordini).run() : null;
   const nuovoBuono = !!(sblocca && sblocca.meta && sblocca.meta.changes === 1);
   if (nuovoBuono && AVVISO_COUPON) await tg(env, `🎁 ${o.nome} (${o.telefono}) ha fatto ${FEDELTA.ordini} ordini dal sito: il suo prossimo ordine avrà il buono fedeltà del ${FEDELTA.perc}% (già calcolato).\n🎁 ${o.nome} 已在网站下单 ${FEDELTA.ordini} 次：下一单自动享受 ${FEDELTA.perc}% 会员优惠。`, CONFIG.CHAT_ORDINI || CONFIG.CHAT_ID);
-  return { ok: true, numero, totale: tot, sconto: sconto ? { tipo: sconto.tipo, perc: sconto.perc, meno } : null, creatore: cr ? { codice: cr.codice, meno: menoCr } : null, nuovoBuono: nuovoBuono ? FEDELTA.perc : 0, servono: FEDELTA.ordini };
+  return { ok: true, numero, totale: tot, sconto: sconto ? { tipo: sconto.tipo, perc: sconto.perc, meno } : null, creatore: cr ? { codice: cr.codice, meno: menoCr } : null,
+    nuovoBuono: nuovoBuono ? FEDELTA.perc : 0, servono: FEDELTA.ordini, ...(pag ? { pagato: pag.euro, prova: !!pag.prova } : {}) };
 }
 
-/* Stato di un ordine, per la pagina "segui il tuo ordine" (serve numero + telefono) */
+async function ordine(env, body, ip) {
+  const d = await controllaOrdine(env, body, ip);
+  if (body.paga === "online") return apriPagamento(env, d, body);
+  const numero = await salvaOrdine(env, d, null);
+  if (!(await tg(env, testoOrdine(d, numero, null), CONFIG.CHAT_ORDINI || CONFIG.CHAT_ID))) {
+    if (d.sconto && d.sconto.tipo === "fedelta") await env.DB.prepare(`UPDATE fedelta SET buono = 'valido' WHERE uid = ?`).bind(d.u.uid).run();
+    throw new Errore("Non siamo riusciti a inviare l'ordine. Chiama il ristorante.", 502);
+  }
+  return chiudiOrdine(env, d, numero, null);
+}
+
+/* ---------------- pagamenti online (Stripe) ----------------
+   Si accendono da soli quando su Cloudflare c'è il segreto STRIPE_KEY: una chiave LIMITATA di Stripe che può solo
+   aprire le pagine di pagamento e fare rimborsi (Checkout Sessions = scrittura, Charges and Refunds = scrittura).
+   Con una chiave di prova (rk_test_…) il sito mostra il pagamento solo a chi apre yugosestri.com/?provapagamenti=1
+
+   Come funziona:
+   1. il cliente preme «Ordina e paga»: controlliamo l'ordine, calcoliamo noi il totale e apriamo la pagina di Stripe;
+   2. i dati della carta li vede solo Stripe, mai questo server;
+   3. quando torna sul sito (o entro un minuto, col controllo automatico) chiediamo a STRIPE se i soldi sono arrivati:
+      non ci fidiamo mai di quello che dice il telefono. Solo allora l'ordine diventa vero e arriva nel gruppo Telegram;
+   4. se il ristorante annulla un ordine pagato, il rimborso parte da solo. */
+const chiaveStripe = (env) => String(env.STRIPE_KEY || "").trim();
+const pagamentiAttivi = (env) => /^(sk|rk)_(live|test)_\w+$/.test(chiaveStripe(env));
+const pagamentiProva = (env) => /^(sk|rk)_test_/.test(chiaveStripe(env));
+const PAGA_MINUTI = 20; // dopo 20 minuti (o quando manca poco all'orario scelto) la pagina di pagamento si chiude
+const LINGUE_STRIPE = ["it", "en", "fr", "de", "es", "zh", "ja"];
+let senzaPaypal = 0;   // se PayPal non è attivo su Stripe riproviamo ogni 10 minuti, intanto solo carte
+/* Il sito scrive «PayPal» solo se su Stripe è davvero acceso: ce lo ricordiamo dall'ultimo pagamento aperto */
+let paypalVisto = { si: false, t: 0 };
+async function paypalAttivo(env) {
+  if (Date.now() - paypalVisto.t > 5 * 60e3) paypalVisto = { si: ((await env.DB.prepare("SELECT valore FROM chiavi WHERE nome = 'paypal'").first().catch(() => null)) || {}).valore === "si", t: Date.now() };
+  return paypalVisto.si;
+}
+async function segnaPaypal(env, si) {
+  if ((await paypalAttivo(env)) === si) return;
+  paypalVisto = { si, t: Date.now() };
+  await env.DB.prepare("INSERT INTO chiavi (nome, valore) VALUES ('paypal', ?1) ON CONFLICT(nome) DO UPDATE SET valore = ?1").bind(si ? "si" : "no").run().catch(() => {});
+}
+async function stripe(env, metodo, percorso, dati, unica) {
+  const r = await fetch((env.STRIPE_API || "https://api.stripe.com/v1") + percorso, {
+    method: metodo, signal: AbortSignal.timeout(15000),
+    headers: { Authorization: "Bearer " + chiaveStripe(env), "Stripe-Version": "2024-06-20",
+      ...(dati ? { "Content-Type": "application/x-www-form-urlencoded" } : {}), ...(unica ? { "Idempotency-Key": unica } : {}) },
+    body: dati ? new URLSearchParams(dati).toString() : undefined
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error((d.error && d.error.message) || "Stripe " + r.status); e.codice = (d.error && d.error.code) || ""; throw e; }
+  return d;
+}
+async function apriPagamento(env, d, body) {
+  if (!pagamentiAttivi(env)) throw new Errore("Il pagamento online non è attivo: puoi pagare alla consegna o al ritiro.", 503);
+  if (d.tot < 1) throw new Errore("Per questo importo si paga alla consegna o al ritiro.");
+  if (Number.isFinite(Number(body.totale)) && Math.abs(Number(body.totale) - d.tot) > 0.009) throw new Errore("Il totale è cambiato: ricarica la pagina e controlla l'ordine prima di pagare.", 409);
+  const id = randomToken(), cent = Math.round(d.tot * 100), sito = env.SITO || "https://" + DOMINIO;
+  await env.DB.prepare("INSERT INTO ordini_attesa (id, dati, cent, creato) VALUES (?, ?, ?, ?)").bind(id, JSON.stringify(d), cent, Date.now()).run();
+  const [, mm, dd] = d.data.split("-");
+  const dati = {
+    mode: "payment", client_reference_id: id, submit_type: "pay", locale: LINGUE_STRIPE.includes(d.lang) ? d.lang : "auto",
+    "line_items[0][quantity]": "1", "line_items[0][price_data][currency]": "eur", "line_items[0][price_data][unit_amount]": String(cent),
+    "line_items[0][price_data][product_data][name]": `Yugo – ${d.consegna ? "consegna" : "ritiro"} ${dd}/${mm} alle ${d.o.ora}`,
+    "line_items[0][price_data][product_data][description]": d.righe.map((r) => `${r.q}× ${r.nome}`).join(", ").slice(0, 480),
+    "payment_intent_data[description]": `Ordine dal sito – ${dd}/${mm} ${d.o.ora}`, "payment_intent_data[metadata][yugo]": id,
+    expires_at: String(Math.floor(Date.now() / 1000) + 31 * 60),
+    success_url: `${sito}/?pagato=${id}#home`, cancel_url: `${sito}/?nonpagato=${id}#ordina`,
+    ...(d.u.email ? { customer_email: d.u.email } : {})
+  };
+  let s = null;
+  for (const metodi of senzaPaypal > Date.now() ? [["card"]] : [["card", "paypal"], ["card"]]) {
+    try { s = await stripe(env, "POST", "/checkout/sessions", { ...dati, ...Object.fromEntries(metodi.map((m, i) => [`payment_method_types[${i}]`, m])) }, `apri-${id}-${metodi.length}`); if (metodi.length > 1) await segnaPaypal(env, true); break; }
+    catch (e) {
+      if (metodi.length > 1 && /paypal|payment method type/i.test(e.message)) { senzaPaypal = Date.now() + 10 * 60e3; await segnaPaypal(env, false); continue; }
+      await registra(env, "💳 apertura pagamento", false, e.message);
+      break;
+    }
+  }
+  if (!s || !/^https:\/\//.test(s.url || "")) {
+    await env.DB.prepare("DELETE FROM ordini_attesa WHERE id = ?").bind(id).run();
+    throw new Errore("Il pagamento online in questo momento non risponde. Riprova tra poco, oppure paga alla consegna o al ritiro.", 502);
+  }
+  await env.DB.prepare("UPDATE ordini_attesa SET sessione = ? WHERE id = ?").bind(s.id, id).run();
+  return { ok: true, online: true, id, url: s.url, totale: d.tot };
+}
+
+/* Chiede a Stripe se i soldi sono arrivati e, se sì, trasforma l'attesa in un ordine vero. Si può chiamare quante volte si vuole: l'ordine nasce una volta sola */
+async function controllaPagamento(env, id) {
+  const leggi = () => env.DB.prepare("SELECT * FROM ordini_attesa WHERE id = ?").bind(String(id || "")).first();
+  let r = await leggi();
+  if (!r) throw new Errore("Ordine non trovato.", 404);
+  if (r.stato === "fatto") return r;
+  const ora = Date.now();   // uno alla volta: il cliente che torna e il controllo automatico possono arrivare insieme
+  const presa = await env.DB.prepare("UPDATE ordini_attesa SET lavora = ?1 WHERE id = ?2 AND stato != 'fatto' AND (lavora IS NULL OR lavora < ?1 - 40000)").bind(ora, r.id).run();
+  if (!presa.meta || presa.meta.changes !== 1) return { ...r, inCorso: true };
+  r = await leggi();   // riletto adesso che tocca a noi: nel frattempo può essere già diventato un ordine
+  const segna = (campi) => { Object.assign(r, campi); const k = Object.keys(campi); return env.DB.prepare(`UPDATE ordini_attesa SET ${k.map((x) => x + " = ?").join(", ")} WHERE id = ?`).bind(...k.map((x) => campi[x]), r.id).run(); };
+  try {
+    if (r.stato !== "pagato") {
+      if (!r.sessione) { if (ora - r.creato > 120000) await segna({ stato: "scaduto" }); return r; }
+      const s = await stripe(env, "GET", "/checkout/sessions/" + encodeURIComponent(r.sessione));
+      if (s.payment_status === "paid") {
+        if (s.client_reference_id !== r.id || s.amount_total !== r.cent || s.currency !== "eur") {
+          await registra(env, "💳 pagamento diverso dall'ordine", false, r.sessione);
+          throw new Errore("Il pagamento non corrisponde all'ordine: chiama il ristorante.", 409);
+        }
+        await segna({ stato: "pagato", pi: typeof s.payment_intent === "string" ? s.payment_intent : (s.payment_intent && s.payment_intent.id) || "" });
+      } else { if (s.status === "expired") await segna({ stato: "scaduto" }); return r; }
+    }
+    const d = JSON.parse(r.dati), pag = { pi: r.pi, euro: r.cent / 100, prova: pagamentiProva(env) };
+    if (!r.ordine) await segna({ ordine: await salvaOrdine(env, d, pag) });
+    // i soldi ci sono già: se Telegram non risponde l'ordine resta nel Gestore e riproviamo ogni minuto
+    if (!(await tg(env, testoOrdine(d, r.ordine, pag), CONFIG.CHAT_ORDINI || CONFIG.CHAT_ID))) return r;
+    await segna({ stato: "fatto" });   // subito dopo il messaggio: qualunque cosa succeda dopo, non parte una seconda volta
+    const fine = await chiudiOrdine(env, d, r.ordine, pag).catch(() => null);
+    if (fine) await segna({ risposta: JSON.stringify(fine) });
+    return r;
+  } finally { await env.DB.prepare("UPDATE ordini_attesa SET lavora = NULL WHERE id = ?").bind(r.id).run().catch(() => {}); }
+}
+/* Il cliente è tornato dalla pagina di pagamento */
+async function esitoPagamento(env, body) {
+  let r = await controllaPagamento(env, body.id);
+  for (let i = 0; i < 6 && r.inCorso; i++) { await new Promise((ok) => setTimeout(ok, 700)); r = await controllaPagamento(env, body.id); }
+  if (r.ordine && (r.stato === "fatto" || r.stato === "pagato")) {
+    const d = JSON.parse(r.dati), base = r.risposta ? JSON.parse(r.risposta) : { ok: true, numero: r.ordine, totale: d.tot, pagato: r.cent / 100, sconto: null, creatore: null };
+    return { ...base, ok: true, pagato: r.cent / 100, stato: "pagato",
+      ordine: { nome: d.o.nome, telefono: d.o.telefono, data: d.data, ora: d.o.ora, modo: d.consegna ? "consegna" : "ritiro", indirizzo: d.consegna ? d.o.indirizzo : "", note: d.o.note, righe: d.righe, sub: d.sub } };
+  }
+  return { ok: true, stato: r.stato === "scaduto" ? "scaduto" : r.inCorso || r.stato === "pagato" ? "incorso" : "attesa" };
+}
+/* Il cliente è tornato indietro senza pagare: chiudiamo quella pagina di pagamento, così non può pagarla per sbaglio più tardi */
+async function lasciaPagamento(env, body) {
+  const r = await env.DB.prepare("SELECT id, sessione, stato FROM ordini_attesa WHERE id = ?").bind(String(body.id || "")).first();
+  if (!r) return { ok: true, stato: "scaduto" };
+  if (r.stato === "attesa" && r.sessione) await stripe(env, "POST", `/checkout/sessions/${encodeURIComponent(r.sessione)}/expire`, {}).catch(() => {});
+  return esitoPagamento(env, body);
+}
+/* Ogni minuto: chi ha pagato ma ha chiuso il telefono prima di tornare sul sito, e le pagine di pagamento da chiudere */
+async function pagamentiInSospeso(env) {
+  if (!pagamentiAttivi(env) || !env.DB) return;
+  const ora = Date.now();
+  const l = await env.DB.prepare("SELECT id, stato, creato, sessione, dati FROM ordini_attesa WHERE stato IN ('attesa', 'pagato') AND creato > ? ORDER BY creato LIMIT 12").bind(ora - 3 * 864e5).all().catch(() => null);
+  for (const r of (l && l.results) || []) {
+    try {
+      if (r.stato === "attesa" && r.sessione) {
+        const d = JSON.parse(r.dati), vicino = giorniDaOggi(d.data) === 0 && minuti(d.o.ora) < minutiRoma() + 12;
+        if (ora - r.creato > PAGA_MINUTI * 60e3 || vicino) await stripe(env, "POST", `/checkout/sessions/${encodeURIComponent(r.sessione)}/expire`, {}).catch(() => {});   // se ha già pagato Stripe rifiuta, e qui sotto lo vediamo
+      }
+      await controllaPagamento(env, r.id);
+    } catch (e) { await registra(env, "💳 controllo pagamenti", false, e.message); }
+  }
+}
+/* Ordine pagato online e poi annullato dal ristorante: i soldi tornano indietro da soli */
+async function rimborsa(env, r) {
+  if (!r || !r.pagato || !r.pi) return null;
+  const e1 = eur(Number(r.pagato));
+  const bene = { ok: true, it: `💳 Rimborso di ${e1} partito: arriva al cliente in 5–10 giorni.`, zh: `💳 已自动退款 ${e1}，顾客 5–10 天内到账。` };
+  if (r.rimborso) return bene;
+  try {
+    const x = await stripe(env, "POST", "/refunds", { payment_intent: r.pi, reason: "requested_by_customer" }, "rimborso-" + r.pi);
+    await env.DB.prepare("UPDATE ordini SET rimborso = ? WHERE id = ?").bind(x.id || "fatto", r.id).run();
+    return bene;
+  } catch (e) {
+    if (e.codice === "charge_already_refunded") { await env.DB.prepare("UPDATE ordini SET rimborso = 'fatto' WHERE id = ?").bind(r.id).run(); return bene; }
+    await registra(env, `💳 rimborso ordine ${r.id}`, false, e.message);
+    return { ok: false, it: `⚠️ RIMBORSO NON RIUSCITO (${e1}): fatelo voi da Stripe → Pagamenti.`, zh: `⚠️ 退款失败（${e1}）：请在 Stripe → 付款 里手动退款。` };
+  }
+}
+const testoAnnullato = (id, rimb) => `Il ristorante ha annullato il tuo ordine n. ${id}. ${rimb && rimb.ok ? "Ti abbiamo rimborsato: i soldi tornano in 5–10 giorni." : "Tocca per rifarlo con un altro orario o chiamarci."}`;
+
 /* Il ristorante conferma il costo della consegna (dopo aver guardato i km su Google Maps) */
 async function confermaConsegna(env, id, costo) {
   const r = await env.DB.prepare("SELECT * FROM ordini WHERE id = ?").bind(id).first();
@@ -681,16 +911,18 @@ async function confermaConsegna(env, id, costo) {
   if (!COSTI_CONSEGNA.some(([, c]) => c === costo)) throw new Errore("Costo non valido: 1 · 2,5 · 3,5 · 5");
   const prima = Number(r.consegna) || 0, tot = Math.round(((Number(r.totale) || 0) - prima + costo) * 100) / 100;
   await env.DB.prepare("UPDATE ordini SET consegna = ?, totale = ? WHERE id = ?").bind(costo, tot, id).run();
-  await notifica(env, r.uid, "Consegna confermata", `Ordine n. ${id}: consegna € ${eur(costo).replace("€", "").trim()}, totale € ${eur(tot).replace("€", "").trim()}. Paghi alla consegna.`, { url: "./#home", tag: "ordine-" + id });
+  await notifica(env, r.uid, "Consegna confermata", r.pagato ? `Ordine n. ${id}: i piatti sono già pagati, al rider dai solo € ${eur(costo).replace("€", "").trim()} di consegna.`
+    : `Ordine n. ${id}: consegna € ${eur(costo).replace("€", "").trim()}, totale € ${eur(tot).replace("€", "").trim()}. Paghi alla consegna.`, { url: "./#home", tag: "ordine-" + id });
   return { ok: true, totale: tot, consegna: costo };
 }
+/* Stato di un ordine, per la pagina "segui il tuo ordine" (serve numero + telefono) */
 async function statoOrdine(env, body) {
   await init(env);
   const id = parseInt(body.numero, 10) || 0;
   const tel = String(body.telefono || "").replace(/\D/g, "").slice(-8);
-  const o = await env.DB.prepare("SELECT id, telefono, ora, data, modo, stato, totale, consegna FROM ordini WHERE id = ?").bind(id).first();
+  const o = await env.DB.prepare("SELECT id, telefono, ora, data, modo, stato, totale, consegna, pagato, rimborso FROM ordini WHERE id = ?").bind(id).first();
   if (!o || !tel || String(o.telefono || "").replace(/\D/g, "").slice(-8) !== tel) return { ok: false };
-  return { ok: true, numero: o.id, ora: o.ora, data: o.data, modo: o.modo || "", stato: o.stato || "inviato", totale: o.totale, consegna: o.consegna };
+  return { ok: true, numero: o.id, ora: o.ora, data: o.data, modo: o.modo || "", stato: o.stato || "inviato", totale: o.totale, consegna: o.consegna, pagato: !!o.pagato, rimborsato: !!o.rimborso };
 }
 
 /* Prenotazioni che il ristorante ha annullato da Telegram: il sito le mostra al cliente */
@@ -895,17 +1127,20 @@ async function comando(env, msg) {
     if (/annullat/.test(r.stato || "")) return rispondi(`${m[1]}${id} è già annullat${ordine ? "o" : "a"}.\n${m[1]}${id} 已取消。`);
     await env.DB.prepare(`UPDATE ${ordine ? "ordini" : "prenot"} SET stato = 'annullata_ristorante' WHERE id = ?`).bind(id).run();
     if (ordine) await ridaiSconto(env, id);
+    const rimb = ordine ? await rimborsa(env, r) : null;
     const quando = ordine ? `n. ${id}${r.ora ? " (" + r.ora + ")" : ""}` : `${r.data.split("-").reverse().join("/")} ${r.ora}`;
     const email = await avvisaCliente(env, r.email, r.lang || "it", ordine, quando);
     const push = ordine
-      ? await notifica(env, r.uid, "Ordine annullato", `Il ristorante ha annullato il tuo ordine n. ${id}. Tocca per rifarlo con un altro orario o chiamarci.`, { url: "./#home", tag: "ordine-" + id })
+      ? await notifica(env, r.uid, "Ordine annullato", testoAnnullato(id, rimb), { url: "./#home", tag: "ordine-" + id })
       : await notifica(env, r.uid, "Prenotazione annullata", `Il ristorante ha annullato la tua prenotazione del ${quando}.`);
     const chi = [r.nome, r.telefono].filter(Boolean).join(" · ");
     return rispondi([
       `❌ ${ordine ? "Ordine" : "Prenotazione"} ${m[1]}${id} annullat${ordine ? "o" : "a"}${chi ? " – " + chi : ""}`,
       email || push ? `${push ? "🔔 Notifica arrivata sul telefono del cliente. " : ""}${email ? "✉️ Avvisato anche via email." : ""}`.trim() : `📞 Avvisa il cliente${r.telefono ? " al " + r.telefono : ""}.`,
+      rimb ? rimb.it : "",
       ordine ? "" : "Sul sito la vede già come annullata dal ristorante.",
-      `❌ 已取消 ${m[1]}${id}。${email ? "已发邮件通知客人。" : "请打电话通知客人。"}`
+      `❌ 已取消 ${m[1]}${id}。${email ? "已发邮件通知客人。" : "请打电话通知客人。"}`,
+      rimb ? rimb.zh : ""
     ].filter(Boolean).join("\n"));
   }
 
@@ -995,7 +1230,7 @@ async function setup(env, url) {
   const base = `https://api.telegram.org/bot${env.TELEGRAM_TOKEN}`;
   const hook = await (await fetch(`${base}/setWebhook`, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ url: `${url.origin}/telegram`, secret_token: await segreto(env), allowed_updates: ["message"] })
+    body: JSON.stringify({ url: `${/\.workers\.dev$/.test(url.hostname) ? url.origin : "https://yugo-bot.yugosestri.workers.dev"}/telegram`, secret_token: await segreto(env), allowed_updates: ["message"] })
   })).json();
   const cmds = await (await fetch(`${base}/setMyCommands`, {
     method: "POST", headers: { "Content-Type": "application/json" },
@@ -1157,27 +1392,34 @@ async function gestNuovoCodice(env) {
   return { sendStatus: r.status, sendOk: !!msgId, sendErr: msgId ? null : d, pinErr, chatId: CONFIG.CHAT_ID };
 }
 
+/* Tentativi sbagliati contati per ogni connessione: dopo 5 errori si aspetta 10 minuti (vale per l'accesso e per chiedere un codice nuovo) */
+async function gestBloccato(env, ip) {
+  const bl = await env.DB.prepare("SELECT * FROM gestore_tent WHERE ip = ?").bind(ip).first();
+  if (bl && bl.blocco > Date.now()) throw new Errore("Troppi tentativi. Riprova tra qualche minuto.", 429);
+  return bl;
+}
+async function gestSbagliato(env, ip, bl) {
+  const ora = Date.now(), vale = bl && ora - (bl.ultimo || 0) < 24 * 3600e3, n = ((vale && bl.n) || 0) + 1;
+  await env.DB.prepare("INSERT INTO gestore_tent (ip, n, blocco, ultimo) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(ip) DO UPDATE SET n = ?2, blocco = ?3, ultimo = ?4")
+    .bind(ip, n, n >= GEST_TENT_MAX ? ora + GEST_BLOCCO : 0, ora).run();
+}
+const gestImpronta = (token) => sha("gestore|" + token); // nel database resta solo l'impronta: chi lo leggesse non potrebbe entrare
 async function gestLogin(env, body, ip) {
   if (!env.ADMIN_PASSWORD) throw new Errore("Password gestore non impostata su Cloudflare. Aggiungi il segreto ADMIN_PASSWORD.", 503);
   await init(env);
-  const ora = Date.now();
-  const bl = await env.DB.prepare("SELECT * FROM gestore_tent WHERE ip = ?").bind(ip).first();
-  if (bl && bl.blocco > ora) throw new Errore("Troppi tentativi. Riprova tra qualche minuto.", 429);
+  const ora = Date.now(), bl = await gestBloccato(env, ip);
   const pw = String(body.password || "");
   const cod = String(body.codice || "").replace(/\D/g, "");
   const codRow = await env.DB.prepare("SELECT * FROM gestore_codice WHERE id = 1").first();
-  const okPw = pw && pw === env.ADMIN_PASSWORD;
-  const okCod = codRow && codRow.codice === cod && codRow.scade > ora;
+  const okPw = pw && uguali(pw, env.ADMIN_PASSWORD);
+  const okCod = codRow && uguali(codRow.codice, cod) && codRow.scade > ora;
   if (!okPw || !okCod) {
-    const n = ((bl && bl.n) || 0) + 1;
-    const blocco = n >= GEST_TENT_MAX ? ora + GEST_BLOCCO : 0;
-    await env.DB.prepare("INSERT INTO gestore_tent (ip, n, blocco, ultimo) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(ip) DO UPDATE SET n = ?2, blocco = ?3, ultimo = ?4")
-      .bind(ip, n, blocco, ora).run();
+    await gestSbagliato(env, ip, bl);
     throw new Errore(!codRow ? "Codice gestore non ancora pubblicato. Riprova tra poco." : "Password o codice sbagliati.", 401);
   }
   await env.DB.prepare("DELETE FROM gestore_tent WHERE ip = ?").bind(ip).run();
   const token = randomToken();
-  await env.DB.prepare("INSERT INTO gestore_sess (token, scade, creato, ip) VALUES (?, ?, ?, ?)").bind(token, codRow.scade, ora, ip).run();
+  await env.DB.prepare("INSERT INTO gestore_sess (token, scade, creato, ip) VALUES (?, ?, ?, ?)").bind(await gestImpronta(token), codRow.scade, ora, ip).run();
   // pulizia sessioni vecchie
   await env.DB.prepare("DELETE FROM gestore_sess WHERE scade < ?").bind(ora).run();
   return { ok: true, token, scade: codRow.scade };
@@ -1186,7 +1428,7 @@ async function gestLogin(env, body, ip) {
 async function gestVerifica(env, body) {
   const t = String(body.token || "");
   if (!t) throw new Errore("Accesso scaduto. Rientra.", 401);
-  const r = await env.DB.prepare("SELECT * FROM gestore_sess WHERE token = ?").bind(t).first();
+  const r = await env.DB.prepare("SELECT * FROM gestore_sess WHERE token = ?").bind(await gestImpronta(t)).first();
   if (!r || r.scade < Date.now()) throw new Errore("Accesso scaduto. Rientra.", 401);
   return r;
 }
@@ -1198,7 +1440,7 @@ async function gestDati(env, body) {
   const da = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10); // anche i giorni passati, per il calendario
   const [prenot, ordini, follower, eventi] = await Promise.all([
     env.DB.prepare("SELECT id, nome, telefono, data, ora, persone, email, stato, creato, note FROM prenot WHERE data >= ? AND stato IN ('confermata', 'annullata_ristorante') ORDER BY data, ora LIMIT 300").bind(da).all(),
-    env.DB.prepare("SELECT id, nome, telefono, ora, data, totale, email, stato, creato, righe, modo, indirizzo, zona, note, sconto, consegna FROM ordini WHERE COALESCE(data, substr(creato, 1, 10)) >= ? ORDER BY COALESCE(data, substr(creato, 1, 10)), ora LIMIT 300").bind(da).all(),
+    env.DB.prepare("SELECT id, nome, telefono, ora, data, totale, email, stato, creato, righe, modo, indirizzo, zona, note, sconto, consegna, pagato, rimborso FROM ordini WHERE COALESCE(data, substr(creato, 1, 10)) >= ? ORDER BY COALESCE(data, substr(creato, 1, 10)), ora LIMIT 300").bind(da).all(),
     env.DB.prepare("SELECT f.id, f.codice, f.username, f.piattaforma, f.creato, p.nome AS daChi FROM follow f LEFT JOIN promoter p ON p.codice = f.codice WHERE f.stato = 'attesa' ORDER BY f.id DESC LIMIT 100").all(),
     env.DB.prepare("SELECT id, nome, descrizione, sconto, etichetta, dal, al FROM eventi WHERE eliminato = 0 AND (al IS NULL OR al = '' OR al >= ?) ORDER BY dal, id").bind(oggi).all()
   ]);
@@ -1368,10 +1610,11 @@ async function gestAzione(env, body) {
     if (/annullat/.test(r.stato || "")) return { ok: true, gia: true };
     await env.DB.prepare("UPDATE ordini SET stato = 'annullata_ristorante' WHERE id = ?").bind(id).run();
     await ridaiSconto(env, id);
+    const rimb = await rimborsa(env, r);
     await avvisaCliente(env, r.email, r.lang || "it", true, `n. ${id}${r.ora ? " (" + r.ora + ")" : ""}`);
-    await notifica(env, r.uid, "Ordine annullato", `Il ristorante ha annullato il tuo ordine n. ${id}. Tocca per rifarlo con un altro orario o chiamarci.`, { url: "./#home", tag: "ordine-" + id });
-    await tg(env, testoModifica(r, true, null), CONFIG.CHAT_ORDINI || CONFIG.CHAT_ID);
-    return { ok: true };
+    await notifica(env, r.uid, "Ordine annullato", testoAnnullato(id, rimb), { url: "./#home", tag: "ordine-" + id });
+    await tg(env, testoModifica(r, true, null) + (rimb ? `\n\n${rimb.it}\n${rimb.zh}` : ""), CONFIG.CHAT_ORDINI || CONFIG.CHAT_ID);
+    return { ok: true, ...(rimb ? { rimborso: rimb.ok, messaggio: rimb.it } : {}) };
   }
   if (az === "ordine-cambia") {
     const nuovaOra = String(body.ora || "").match(/^\d{2}:\d{2}$/) ? body.ora : null;
@@ -1449,7 +1692,7 @@ async function miei(env, body) {
   const da = new Date(Date.now() - 30 * 86400e3).toISOString();
   const [p, o] = await Promise.all([
     env.DB.prepare("SELECT doc, stato, ora, oraPrima FROM prenot WHERE uid = ? AND doc IS NOT NULL").bind(u.uid).all(),
-    env.DB.prepare("SELECT id, stato, ora, oraPrima, data, totale, creato FROM ordini WHERE uid = ? AND creato > ? AND (nascosto IS NULL OR nascosto = 0) ORDER BY id DESC LIMIT 20").bind(u.uid, da).all()
+    env.DB.prepare("SELECT id, stato, ora, oraPrima, data, totale, creato, pagato, rimborso FROM ordini WHERE uid = ? AND creato > ? AND (nascosto IS NULL OR nascosto = 0) ORDER BY id DESC LIMIT 20").bind(u.uid, da).all()
   ]);
   return { ok: true, prenot: p.results || [], ordini: o.results || [] };
 }
@@ -1465,6 +1708,7 @@ const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(
 const deb64u = (s) => Uint8Array.from(atob(String(s).replace(/-/g, "+").replace(/_/g, "/") + "===".slice((String(s).length + 3) % 4)), (c) => c.charCodeAt(0));
 const unisci = (...a) => { const n = a.reduce((s, x) => s + x.length, 0), out = new Uint8Array(n); let i = 0; for (const x of a) { out.set(x, i); i += x.length; } return out; };
 const TE = new TextEncoder();
+const PUSH_OK = /^https:\/\/([a-z0-9-]+\.)*(googleapis\.com|push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com)\//i; // Android/Chrome, Firefox, iPhone, Windows
 async function vapid(env) {
   await init(env);
   const r = await env.DB.prepare("SELECT valore FROM chiavi WHERE nome = 'vapid'").first();
@@ -1524,7 +1768,7 @@ async function pushOrdine(env, body) {
   const o = await env.DB.prepare("SELECT uid, telefono FROM ordini WHERE id = ?").bind(id).first();
   if (!o || !tel || String(o.telefono || "").replace(/\D/g, "").slice(-8) !== tel) throw new Errore("Ordine non trovato.", 404);
   const s = body.sub || {}, k = s.keys || {};
-  if (!/^https:\/\//.test(s.endpoint || "") || !k.p256dh || !k.auth) throw new Errore("Iscrizione non valida.", 400);
+  if (!PUSH_OK.test(s.endpoint || "") || !k.p256dh || !k.auth) throw new Errore("Iscrizione non valida.", 400);
   await env.DB.prepare("INSERT INTO push_sub (endpoint, uid, p256dh, auth, creato) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(endpoint) DO UPDATE SET uid = ?2, p256dh = ?3, auth = ?4")
     .bind(String(s.endpoint).slice(0, 800), o.uid, String(k.p256dh).slice(0, 200), String(k.auth).slice(0, 100), adessoISO()).run();
   if (body.prova) await notifica(env, o.uid, "Notifiche attive ✓", `Ti avvisiamo qui se il ristorante cambia o annulla l'ordine n. ${id}.`, { url: "./#home" });
@@ -1534,7 +1778,7 @@ async function pushIscrivi(env, body) {
   const u = await utente(env, body.idToken);
   if (!u) throw new Errore("Utente non autorizzato", 401);
   const s = body.sub || {}, k = s.keys || {};
-  if (!/^https:\/\//.test(s.endpoint || "") || !k.p256dh || !k.auth) throw new Errore("Iscrizione non valida.", 400);
+  if (!PUSH_OK.test(s.endpoint || "") || !k.p256dh || !k.auth) throw new Errore("Iscrizione non valida.", 400);
   await env.DB.prepare("INSERT INTO push_sub (endpoint, uid, p256dh, auth, creato) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(endpoint) DO UPDATE SET uid = ?2, p256dh = ?3, auth = ?4")
     .bind(String(s.endpoint).slice(0, 800), u.uid, String(k.p256dh).slice(0, 200), String(k.auth).slice(0, 100), adessoISO()).run();
   if (body.prova) await notifica(env, u.uid, "Notifiche attive ✓", "Ti avvisiamo qui se il ristorante cambia o annulla una prenotazione o un ordine.");
@@ -1547,14 +1791,12 @@ async function pushIscrivi(env, body) {
 async function natanPc(env, request, quale) {   // quale: "natan_pc" (PC fisso) o "natan_grande" (Mac + PC insieme)
   await init(env);
   if (request.method === "GET") {
-    const r = await env.DB.prepare("SELECT valore FROM chiavi WHERE nome = ?").bind(quale).first();
-    return r ? JSON.parse(r.valore) : { url: "" };
+    const r = await env.DB.prepare("SELECT valore FROM chiavi WHERE nome = ?").bind(quale).first(), v = r ? JSON.parse(r.valore) : {};
+    return { acceso: !!v.url, agg: v.agg || "" }; // l'indirizzo del PC non si mostra a nessuno: lo usa solo questo server
   }
   const body = await request.json().catch(() => ({}));
   if (!env.NATAN_PC_KEY) throw new Errore("Codice del PC non impostato su Cloudflare (NATAN_PC_KEY).", 503);
-  const a = new TextEncoder().encode(String(body.chiave || "")), b = new TextEncoder().encode(String(env.NATAN_PC_KEY));
-  let diff = a.length ^ b.length; for (let i = 0; i < Math.max(a.length, b.length); i++) diff |= (a[i] || 0) ^ (b[i] || 0);
-  if (diff) throw new Errore("Codice sbagliato.", 401);
+  if (!uguali(body.chiave, env.NATAN_PC_KEY)) throw new Errore("Codice sbagliato.", 401);
   const url = String(body.url || "").trim().replace(/\/$/, "");
   if (url && !/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(url)) throw new Errore("Indirizzo non valido.", 400);
   const v = { url, modello: pulisci(body.modello, 60), agg: adessoISO() };
@@ -1644,46 +1886,106 @@ async function natanJob(env, body) {
   } catch { natanMacCache.t = 0; return { text: "", done: false, error: "", rete: true }; }   // rete momentaneamente giù: il Gestore riprova
 }
 
+/* ---------------- pagine del sito su yugosestri.com ----------------
+   I file (index.html, app.js, foto…) li serve Cloudflare da solo; le pagine .html passano di qui per ricevere le protezioni:
+   CSP = il browser esegue solo i programmi del nostro sito, non quelli che un malintenzionato riuscisse a infilare. */
+const SICUREZZA = {
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "SAMEORIGIN",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), usb=(), browsing-topics=()",
+  "Cross-Origin-Opener-Policy": "same-origin-allow-popups"
+};
+const GOOGLE = "https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://www.gstatic.com";
+const csp = (nonce) => ["default-src 'self'", `script-src 'self' https://www.gstatic.com${nonce ? ` 'nonce-${nonce}'` : ""}`,
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data: blob:",
+  `connect-src 'self' ${GOOGLE} https://router.project-osrm.org`, "frame-src 'self'", "worker-src 'self'", "manifest-src 'self'",
+  "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'self'", "upgrade-insecure-requests"].join("; ");
+const CON_SCRIPT = ["/gestore.html", "/collabora.html", "/avvia.html", "/404.html"];   // pagine con il programma scritto dentro: serve un lasciapassare nuovo ogni volta
+const RISERVATE = ["/gestore.html", "/collabora.html", "/avvia.html"];
+async function pagina(request, env, url) {
+  if (url.hostname === "www." + DOMINIO) return Response.redirect("https://" + DOMINIO + url.pathname + url.search, 301);
+  const invito = url.pathname.match(/^\/invito\/([A-Za-z0-9]{2,20})\/?$/i);
+  if (invito) return Response.redirect(`${url.origin}/?invito=${invito[1].toUpperCase()}`, 302);
+  const breve = { "/casa": "/#ordina", "/ordina": "/#ordina", "/prenota": "/#prenota", "/menu": "/#menu" }[url.pathname.toLowerCase().replace(/\/$/, "")];
+  if (breve) return new Response(null, { status: 302, headers: { ...SICUREZZA, Location: url.origin + breve, "Cache-Control": "no-store" } });   // indirizzi corti per locandine e QR
+  let p = url.pathname === "/" ? "/index.html" : url.pathname, stato = 200;
+  if (/^\/[a-z0-9-]+$/i.test(p)) {   // /gestore → /gestore.html, /pranzo → /pranzo.pdf
+    for (const est of [".html", ".pdf"]) if ((await env.ASSETS.fetch(new Request(url.origin + p.toLowerCase() + est, { method: "HEAD" }))).ok) return Response.redirect(url.origin + p.toLowerCase() + est + url.search, 302);
+  }
+  const lascia = CON_SCRIPT.includes(p);
+  let r = await env.ASSETS.fetch(new Request(url.origin + p, { method: request.method, headers: lascia ? {} : request.headers }));
+  if (r.status === 404) { p = "/404.html"; stato = 404; r = await env.ASSETS.fetch(new Request(url.origin + p)); }
+  const nonce = CON_SCRIPT.includes(p) ? randomToken() : "";
+  const h = new Headers(r.headers);
+  for (const [k, v] of Object.entries(SICUREZZA)) h.set(k, v);
+  if (/text\/html/.test(h.get("Content-Type") || "") || r.status === 304) h.set("Content-Security-Policy", csp(nonce));
+  if (nonce) { h.delete("ETag"); h.delete("Last-Modified"); }
+  h.set("Cache-Control", RISERVATE.includes(p) ? "no-store" : "no-cache");
+  if (RISERVATE.includes(p) || stato === 404) h.set("X-Robots-Tag", "noindex, nofollow");
+  const out = new Response(r.body, { status: stato === 404 ? 404 : r.status, headers: h });
+  return nonce && request.method === "GET" ? new HTMLRewriter().on("script", { element(e) { e.setAttribute("nonce", nonce); } }).transform(out) : out;
+}
+
 /* ---------------- router ---------------- */
+// richieste delicate: al massimo 12 al minuto per ogni connessione
+const DELICATE = /^\/($|prenotazione$|ordine($|\/)|otp\/|gestore\/(login|nuovo-codice)$|collab\/|promo\/(follow|social|iscrivi)$|segui$|recensione$|setup$|push\/)/;
 export default {
   async fetch(request, env) {
     if (env.TELEGRAM_TOKEN) env = { ...env, TELEGRAM_TOKEN: String(env.TELEGRAM_TOKEN).replace(/\s+/g, "") };
+    const url = new URL(request.url), sito = !/\.workers\.dev$/.test(url.hostname), origine = request.headers.get("Origin") || "";
+    const permessa = ORIGINI.includes(origine) || origine === url.origin;
     const cors = {
-      "Access-Control-Allow-Origin": CONFIG.ORIGINE,
+      "Access-Control-Allow-Origin": permessa ? origine : ORIGINI[0],
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type",
+      "Access-Control-Max-Age": "86400",
       "Vary": "Origin"
     };
-    const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { ...cors, "Content-Type": "application/json; charset=utf-8" } });
+    const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { ...SICUREZZA, ...cors, "Cache-Control": "no-store", "Content-Type": "application/json; charset=utf-8" } });
     if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-    const url = new URL(request.url);
     try {
       if (url.pathname === "/telegram") {
-        if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== (await segreto(env))) return new Response("no", { status: 403 });
+        if (!uguali(request.headers.get("X-Telegram-Bot-Api-Secret-Token"), await segreto(env))) return new Response("no", { status: 403 });
         await init(env);
         const upd = await request.json().catch(() => ({}));
         if (upd.message && upd.message.text && upd.message.text.startsWith("/")) await comando(env, upd.message);
         return new Response("ok");
       }
-      if (url.pathname === "/setup") return json(await setup(env, url));
-      if (url.pathname === "/diagnosi") return json(await diagnosi(env));
-      if (url.pathname === "/otp/stato") return json({ attivo: otpAttivo(env) });
-      if (url.pathname === "/eventi") return json(await eventiPubblici(env));
-      if (url.pathname === "/natan-pc") return json(await natanPc(env, request, "natan_pc"));
-      if (url.pathname === "/natan-diagnosi") return json(await natanDiagnosi());
-      if (url.pathname === "/natan-grande") return json(await natanPc(env, request, "natan_grande"));
-      if (url.pathname === "/segui" && request.method === "POST") return json(await segui(env, await request.json().catch(() => ({}))));
-      if (url.pathname === "/recensione" && request.method === "POST") return json(await recensione(env, await request.json().catch(() => ({})), request.headers.get("CF-Connecting-IP") || ""));
-      if (url.pathname === "/visita" && request.method === "POST") return json(await visita(env, await request.json().catch(() => ({})), request));
-      if (url.pathname === "/push/chiave") return json({ ok: true, chiave: (await vapid(env)).pub });
-      if (request.method === "GET") return json({ ok: true, servizio: "Yugo – bot e promo" });
+      const ip = request.headers.get("CF-Connecting-IP") || "";
+      if (request.method === "GET" || request.method === "HEAD") {
+        if (await troppe(env.FRENO, "g|" + ip)) return json({ errore: "Troppe richieste: aspetta un minuto e riprova." }, 429);
+        if (url.pathname === "/diagnosi") return json(await diagnosi(env));
+        if (url.pathname === "/otp/stato") return json({ attivo: otpAttivo(env) });
+        if (url.pathname === "/eventi") return json(await eventiPubblici(env));
+        if (url.pathname === "/pagamenti/stato") return json({ ok: true, attivo: pagamentiAttivi(env), prova: pagamentiProva(env), paypal: pagamentiAttivi(env) && await paypalAttivo(env) });
+        if (url.pathname === "/natan-pc") return json(await natanPc(env, request, "natan_pc"));
+        if (url.pathname === "/natan-diagnosi") return json(await natanDiagnosi());
+        if (url.pathname === "/natan-grande") return json(await natanPc(env, request, "natan_grande"));
+        if (url.pathname === "/push/chiave") return json({ ok: true, chiave: (await vapid(env)).pub });
+        if (sito && env.ASSETS) return await pagina(request, env, url);
+        return json({ ok: true, servizio: "Yugo – bot e promo" });
+      }
       if (request.method !== "POST") return json({ errore: "Metodo non permesso" }, 405);
 
-      const body = await request.json().catch(() => ({}));
-      const ip = request.headers.get("CF-Connecting-IP") || "";
+      // I browser dicono sempre da quale sito arriva la richiesta: gli altri siti non possono usare il nostro server al posto dei clienti
+      if (origine && !permessa) return json({ errore: "Richiesta non permessa." }, 403);
+      if (await troppe(env.FRENO, "p|" + ip) || (DELICATE.test(url.pathname) && await troppe(env.FRENO_STRETTO, url.pathname + "|" + ip)))
+        return json({ errore: "Troppe richieste: aspetta un minuto e riprova." }, 429);
+      if (Number(request.headers.get("Content-Length") || 0) > (url.pathname === "/gestore/natan/chiedi" ? 600000 : 60000)) return json({ errore: "Richiesta troppo grande." }, 413);
+      if (url.pathname === "/natan-pc") return json(await natanPc(env, request, "natan_pc"));
+      if (url.pathname === "/natan-grande") return json(await natanPc(env, request, "natan_grande"));
+
+      const letto = await request.json().catch(() => ({})), body = letto && typeof letto === "object" && !Array.isArray(letto) ? letto : {};
+      if (url.pathname === "/segui") return json(await segui(env, body));
+      if (url.pathname === "/recensione") return json(await recensione(env, body, ip));
+      if (url.pathname === "/visita") return json(await visita(env, body, request));
       if (url.pathname === "/" || url.pathname === "/prenotazione") return json(await prenotazione(env, body, ip));
       await init(env);
       if (url.pathname === "/ordine") return json(await ordine(env, body, ip));
+      if (url.pathname === "/ordine/pagato") return json(await esitoPagamento(env, body));
+      if (url.pathname === "/ordine/nonpagato") return json(await lasciaPagamento(env, body));
       if (url.pathname === "/ordine/stato") return json(await statoOrdine(env, body));
       if (url.pathname === "/sconti/me") return json(await scontiMe(env, body));
       if (url.pathname === "/promo/iscrivi") return json(await promoIscrivi(env, body));
@@ -1702,23 +2004,29 @@ export default {
       if (url.pathname === "/gestore/login") return json(await gestLogin(env, body, ip));
       if (url.pathname === "/collab/verifica") return json(await collabVerifica(env, body, ip));
       if (url.pathname === "/collab/dati") return json(await collabDati(env, body, ip));
+      if (url.pathname === "/diagnosi") return json(await diagnosi(env, body));
       if (url.pathname === "/gestore/dati") return json(await gestDati(env, body));
       if (url.pathname === "/gestore/azione") return json(await gestAzione(env, body));
       if (url.pathname === "/gestore/natan/stato") return json(await natanStato(env, body));
       if (url.pathname === "/gestore/natan/chiedi") return json(await natanChiedi(env, body));
       if (url.pathname === "/gestore/natan/job") return json(await natanJob(env, body));
-      if (url.pathname === "/gestore/nuovo-codice") { // chiamata manuale per generare subito il primo codice
+      if (url.pathname === "/gestore/nuovo-codice" || url.pathname === "/setup") { // servono solo a chi conosce la password del Gestore
         if (!env.ADMIN_PASSWORD) throw new Errore("Password gestore non impostata su Cloudflare.", 503);
-        if (String(body.password || "") !== env.ADMIN_PASSWORD) throw new Errore("Password sbagliata.", 401);
-        const diag = await gestNuovoCodice(env);
+        const bl = await gestBloccato(env, ip);
+        if (!uguali(body.password, env.ADMIN_PASSWORD)) { await gestSbagliato(env, ip, bl); throw new Errore("Password sbagliata.", 401); }
+        if (url.pathname === "/setup") return json(await setup(env, url));
+        const diag = await gestNuovoCodice(env);   // subito un codice nuovo, senza aspettare le 12 ore
         return json({ ok: !!(diag && diag.sendOk), diag });
       }
       return json({ errore: "Pagina non trovata" }, 404);
     } catch (e) {
+      if (!(e instanceof Errore)) console.error(url.pathname, e && e.message);   // si legge su Cloudflare → Osservabilità, senza dati dei clienti
       return json({ errore: e instanceof Errore ? e.message : "Errore del server. Riprova." }, e.status || 500);
     }
   },
   async scheduled(event, env, ctx) {
+    if (env.TELEGRAM_TOKEN) env = { ...env, TELEGRAM_TOKEN: String(env.TELEGRAM_TOKEN).replace(/\s+/g, "") };
+    if (event.cron === "* * * * *") { ctx.waitUntil(pagamentiInSospeso(env).catch(() => {})); return; }   // ogni minuto: pagamenti online
     ctx.waitUntil(gestNuovoCodice(env));
     ctx.waitUntil(pulizia(env).catch(() => {}));
     // alle 23 UTC (mezzanotte in Italia d'inverno, l'una d'estate): riassunto delle visite del giorno appena finito
