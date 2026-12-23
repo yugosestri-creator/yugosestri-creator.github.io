@@ -811,6 +811,8 @@ body.tour-open .tabbar { z-index: 80; pointer-events: none; }
 .offerta p { margin: 4px 0 0; font-size: 14px; }
 
 /* ---- Scelte a pulsanti (giorno / ora) ---- */
+.paga-modi { display: flex; flex-wrap: wrap; gap: 6px; margin: -2px 0 8px; }
+.paga-modi span { font-size: 13px; font-weight: 700; line-height: 1; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .pick-row { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
 .pick-row::-webkit-scrollbar { display: none; }
 .pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); gap: 8px; }
