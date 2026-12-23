@@ -385,6 +385,9 @@ if (SU_DOMINIO && !DEMO) fetch(WORKER + "/pagamenti/stato").then((r) => r.json()
   if (!d.attivo || (d.prova && !PROVA_PAGA)) return;
   PAGA = d; if (!$("#carrello").hidden && $("#o-send")) disegnaCarrello();
 }).catch(() => {});
+/* I nomi da mostrare sotto «Adesso, online»: quelli in più li dice il server, solo se su Stripe sono accesi */
+const NOMI_PAGA = { paypal: "PayPal", satispay: "Satispay", revolut_pay: "Revolut", amazon_pay: "Amazon Pay" };
+const modiPaga = () => `<div class="paga-modi"><span>Carta</span>${["Apple Pay", "Google Pay", ...((PAGA && PAGA.metodi) || []).map((m) => NOMI_PAGA[m]).filter(Boolean)].map((x) => `<span class="notranslate">${x}</span>`).join("")}</div>`;
 const SITO = location.origin + location.pathname.replace(/[^/]*$/, "");
 const linkInvito = (c) => `${SITO}invito/${c}`;
 /* Testo del premio di un coupon (il livello 9 dà due buoni: cena gratis + sconto) */
@@ -1413,7 +1416,8 @@ function disegnaCarrello() {
         <button role="tab" type="button" data-paga="online" aria-selected="${online}">💳 Adesso, online</button>
         <button role="tab" type="button" data-paga="dopo" aria-selected="${!online}">💶 ${consegna ? "Alla consegna" : "Al ritiro"}</button>
       </div></div>` : ""}
-    <p class="hint">${online ? `<span>${PAGA.paypal ? "Con carta, Apple Pay, Google Pay o PayPal" : "Con carta, Apple Pay o Google Pay"}, sulla pagina sicura di Stripe: noi non vediamo i dati della tua carta.</span>${consegna ? " <span>La consegna la paghi al rider quando arriva.</span>" : ""}${PAGA.prova ? " <b>🧪 PROVA: nessun pagamento vero.</b>" : ""}`
+    ${online ? modiPaga() : ""}
+    <p class="hint">${online ? `<span>Paghi sulla pagina sicura di Stripe: noi non vediamo i dati della tua carta.</span>${consegna ? " <span>La consegna la paghi al rider quando arriva.</span>" : ""}${PAGA.prova ? " <b>🧪 PROVA: nessun pagamento vero.</b>" : ""}`
       : `Paghi alla ${consegna ? "consegna" : "cassa quando ritiri"}.`}${sottoMinimo ? ` <b>Per la consegna l'ordine minimo è € ${euro(ORD.minimo)}.</b>` : ""}</p>
     ${(() => { const l = [...new Set(righe.flatMap((r) => allergeniDi(r.n)))].sort((x, y) => x - y);
       return `<p class="hint ord-all">${l.length ? `⚠️ <b>Allergeni nel tuo ordine:</b> ${allergeniNomi(l)}. ` : ""}<span>Hai un'allergia? Chiamaci prima di ordinare:</span> <a class="notranslate" href="tel:${esc((R.telefono || "").replace(/\s/g, ""))}">${esc(R.telefono || "")}</a></p>`; })()}
