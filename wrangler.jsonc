@@ -1,5 +1,5 @@
 {
-  // Configurazione del bot Yugo su Cloudflare (Cloudflare la legge da qui a ogni modifica su GitHub)
+  // Configurazione del server Yugo su Cloudflare (Cloudflare la legge da qui a ogni modifica su GitHub)
   "name": "yugo-bot",
   "main": "telegram-worker.js",
   "compatibility_date": "2025-09-01",
@@ -7,7 +7,15 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "yugo", "database_id": "dcac3843-d569-4c3c-957a-4806b2067fa7" }
   ],
+  // Il sito su yugosestri.com: i file di questa cartella (tranne quelli elencati in .assetsignore).
+  // Le pagine .html passano prima dal server, che aggiunge le protezioni (funzione "pagina").
+  "assets": { "directory": "./", "binding": "ASSETS", "html_handling": "none", "not_found_handling": "none", "run_worker_first": ["/", "/*.html"] },
+  // Freno alle richieste a raffica, per ogni connessione
+  "ratelimits": [
+    { "name": "FRENO", "namespace_id": "4101", "simple": { "limit": 120, "period": 60 } },
+    { "name": "FRENO_STRETTO", "namespace_id": "4102", "simple": { "limit": 12, "period": 60 } }
+  ],
   "observability": { "enabled": true },
-  // Ogni 12 ore il bot pubblica il nuovo codice di accesso al Gestore nel gruppo Telegram.
-  "triggers": { "crons": ["0 11,23 * * *"] }
+  // Ogni 12 ore il nuovo codice del Gestore; ogni minuto il controllo dei pagamenti online.
+  "triggers": { "crons": ["0 11,23 * * *", "* * * * *"] }
 }
