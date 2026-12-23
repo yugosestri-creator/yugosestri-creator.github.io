@@ -82,8 +82,9 @@ Non chiedere mai al proprietario di incollarli in chat: se serve cambiarli, li c
 - **Promozioni, follower e social:** `/promo/follow`, `/promo/invito`, `/promo/iscrivi`, `/promo/me`, `/promo/premio`, `/promo/social`, `/segui`.
 - **Collaborazioni:** `/collab/verifica` (il cliente scrive il codice creatore nel carrello), `/collab/dati` (pagina `collabora.html`, con password; 8 errori = blocco di 15 minuti).
 - **Gestore:** `/gestore/login`, `/gestore/nuovo-codice`, `/gestore/dati` (tutti i dati), `/gestore/azione` ({token, azione, ...} → funzione `gestAzione`).
-- **Natan (assistente IA del gestore):** `/gestore/natan/chiedi`, `/gestore/natan/job`, `/gestore/natan/stato`, `/natan-pc`, `/natan-grande`, `/natan-diagnosi`.
+- **Natan (assistente IA del gestore):** `/gestore/natan/chiedi`, `/gestore/natan/job`, `/gestore/natan/stato`, `/gestore/natan/diagnosi`, `/natan-pc`, `/natan-grande`.
 - **Telegram e servizio:** `/telegram` (webhook), `/setup`, `/diagnosi`.
+- **Carattere:** `/carattere.woff2` (Inter, scaricato e controllato dal nostro server: i clienti non contattano Google Fonts).
 
 ### Tabelle D1
 `prenot`, `ordini`, `coupon`, `fedelta`, `primo_ordine`, `promoter`, `follow`, `eventi`, `push_sub`, `chiavi`, `log_avvisi`, `storico`, `visite`, `recensioni`, `ospiti_log`, `otp`, `gestore_codice`, `gestore_sess`, `gestore_tent`, `ordini_attesa`, `collab`, `collab_uso`, `collab_tent`.

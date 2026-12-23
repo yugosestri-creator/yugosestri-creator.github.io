@@ -528,6 +528,13 @@ async function visita(env, body, request) {
 }
 /* Recensione del sito: 5 risposte a tocco (1–5) e/o un commento. Niente nomi né telefoni. */
 const DOMANDE_RECENSIONE = ["facile", "trovato", "grafica", "veloce", "consiglio"];
+/* Media vera dei voti dati al sito con il mini quiz: in Home si vede solo quando i voti sono almeno 5. Contano tutti, anche quelli bassi */
+async function votiSito(env) {
+  await init(env);
+  const r = await env.DB.prepare("SELECT risposte FROM recensioni WHERE risposte IS NOT NULL AND risposte <> '{}' ORDER BY id DESC LIMIT 1000").all();
+  const m = (r.results || []).map((x) => { try { const v = Object.values(JSON.parse(x.risposte)).filter((n) => n >= 1 && n <= 5); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0; } catch { return 0; } }).filter(Boolean);
+  return { ok: true, voti: m.length, media: m.length >= 5 ? Math.round((m.reduce((a, b) => a + b, 0) / m.length) * 10) / 10 : null };
+}
 async function recensione(env, body, ip) {
   await init(env);
   const risposte = {};
@@ -1984,9 +1991,9 @@ const SICUREZZA = {
   "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
   "Cross-Origin-Resource-Policy": "same-origin"
 };
-const GOOGLE = "https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://www.gstatic.com";
-const csp = (nonce) => ["default-src 'self'", `script-src 'self' https://www.gstatic.com${nonce ? ` 'nonce-${nonce}'` : ""}`,
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data: blob:",
+const GOOGLE = "https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com";
+const csp = (nonce) => ["default-src 'self'", `script-src 'self'${nonce ? ` 'nonce-${nonce}'` : ""}`,
+  "style-src 'self' 'unsafe-inline'", "font-src 'self'", "img-src 'self' data: blob:",
   `connect-src 'self' ${GOOGLE} https://router.project-osrm.org`, "frame-src 'self'", "worker-src 'self'", "manifest-src 'self'",
   "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'self'", "upgrade-insecure-requests"].join("; ");
 const CON_SCRIPT = ["/gestore.html", "/collabora.html", "/avvia.html", "/404.html"];   // pagine con il programma scritto dentro: serve un lasciapassare nuovo ogni volta
@@ -2076,6 +2083,7 @@ export default {
         if (url.pathname === "/diagnosi") return json(await diagnosi(env));
         if (url.pathname === "/otp/stato") return json({ attivo: otpAttivo(env) });
         if (url.pathname === "/eventi") return json(await eventiPubblici(env));
+        if (url.pathname === "/voti") return json(await votiSito(env));
         if (url.pathname === "/pagamenti/stato") return json({ ok: true, attivo: pagamentiAttivi(env), prova: pagamentiProva(env), metodi: pagamentiAttivi(env) ? await metodiAttivi(env) : [] });
         if (url.pathname === "/natan-pc") return json(await natanPc(env, request, "natan_pc"));
         if (url.pathname === "/natan-grande") return json(await natanPc(env, request, "natan_grande"));

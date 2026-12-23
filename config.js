@@ -80,7 +80,8 @@ window.YUGO_CONFIG = {
     apertiExtra: ["2026-12-08", "2026-12-22", "2026-12-29"],   // martedì 8, 22 e 29 dicembre aperti
     chiusiExtra: ["2026-12-09", "2026-12-28"],   // mercoledì 9 e lunedì 28 dicembre chiusi
     // Avviso rosso in home (e finestra all'apertura) fino a questo giorno compreso
-    avvisoRosso: { fino: "2026-12-28", titolo: "Orari delle feste", testo: "Martedì 22 e martedì 29 dicembre siamo APERTI. Lunedì 28 dicembre siamo CHIUSI." },
+    avvisoRosso: { fino: "2026-12-28", titolo: "Orari delle feste", testo: "Lunedì 28 dicembre siamo CHIUSI. Martedì 29 dicembre siamo APERTI." },
+    temaFeste: true,   // solo nella Home: dall'8 al 26 dicembre lucine e qualche fiocco, dal 27 dicembre al 6 gennaio lucine e fuochi. false = sempre normale
     maxPersone: 12,
     giorniPrenotabili: 92,   // si prenota da oggi fino a 3 mesi dopo
 
@@ -142,6 +143,7 @@ window.YUGO_CONFIG = {
       titolo: "All You Can Eat",
       quando: "A cena · tranne il martedì",
       prezzo: 26.9,
+      bambini: 13.9,         // sotto i 130 cm
       righe: ["Bambini sotto i 130 cm € 13,90", "Esclusi coperto (€ 2,00), bevande, dolci e caffè"]
     },
     // Pranzo e cena al ristorante: dalle 00:00 alle 16:00 il sito mostra il menu del pranzo,
@@ -151,6 +153,7 @@ window.YUGO_CONFIG = {
       titolo: "All You Can Eat",
       quando: "A pranzo · tranne il martedì",
       prezzo: 15.9,          // lunedì–venerdì
+      bambini: 8,            // sotto i 130 cm (nel weekend € 9)
       prezzoWeekend: 16.9,   // sabato, domenica e festivi
       righe: [
         "Lunedì–venerdì € 15,90 · sabato, domenica e festivi € 16,90",
@@ -169,6 +172,13 @@ window.YUGO_CONFIG = {
     notaMenuPranzo: "Menu del pranzo. Dalle 16:00 trovi il menu della cena. Coperto € 2,00.",
     notaMenuCena: "Menu della cena, prezzi alla carta. Coperto € 2,00.",
     // Menu del ristorante (foto del 24 ottobre 2026): prezzi alla carta
+    /* Piatti con l'asterisco: possono avere ingredienti surgelati all'origine (menu stampato e ingredienti). Va scritto per legge:
+       se un ingrediente cambia, aggiorna i numeri qui. */
+    surgelati: [
+      1, 2, 3, 5, 6, 7, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 23, 25, 26, 27, 29, 36, 42, 46, 47, 48, 49, 52, 53, 57, 60, 64, 67, 68, 69, 74, 76,
+      79, 80, 84, 85, 92, 100, 101, 102, 103, 116, 117, 122, 123, 125, 128, 130, 131, 133, 136, 139, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
+      154, 155, 156, 157, 158, 159, 160, 161, 165, 166, 168, 169, 173, 306, 308, 310, 311, 312, 313, 315, 316, 317, 318
+    ],
     /* Allergeni di ogni piatto (Reg. UE 1169/2011). Se cambia una ricetta, cambiali qui. */
     allergeniNomi: { 1: "Glutine", 2: "Crostacei", 3: "Uova", 4: "Pesce", 5: "Arachidi", 6: "Soia", 7: "Latte", 8: "Frutta a guscio", 9: "Sedano", 10: "Senape", 11: "Sesamo", 12: "Solfiti", 13: "Lupini", 14: "Molluschi" },
     allergeni: {

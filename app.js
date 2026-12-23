@@ -67,7 +67,7 @@ function demoBackend() {
 /* Backend FIREBASE: account con email + prenotazioni su Firestore      */
 /* ------------------------------------------------------------------ */
 async function firebaseBackend(conf) {
-  const base = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/`;
+  const base = `/lib/${FIREBASE_VERSION}/`;   // li dà il nostro server dopo averli controllati (libreria in telegram-worker.js)
   const { initializeApp } = await import(base + "firebase-app.js");
   const A = await import(base + "firebase-auth.js");
   const F = await import(base + "firebase-firestore.js");
@@ -209,15 +209,8 @@ const ICONS = {
   instagram: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.2" cy="6.8" r=".9" class="fill"/></svg>`,
   facebook: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 21v-7.5h2.6l.4-3h-3V8.6c0-.9.3-1.5 1.6-1.5h1.5V4.4a20 20 0 0 0-2.3-.1c-2.3 0-3.8 1.4-3.8 3.9v2.3H9v3h2.5V21"/></svg>`
 };
-function socialLinks() {
-  const S = R.social || {};
-  const items = [
-    S.tiktok && { nome: "TikTok", handle: S.tiktok, url: `https://www.tiktok.com/@${S.tiktok}`, icon: ICONS.tiktok },
-    S.instagram && { nome: "Instagram", handle: S.instagram, url: `https://www.instagram.com/${S.instagram}/`, icon: ICONS.instagram },
-    S.facebook && { nome: "Facebook", handle: S.facebook, url: `https://www.facebook.com/${S.facebook}`, icon: ICONS.facebook }
-  ].filter(Boolean);
-  return `<div class="social">${items.map((s) => `<a class="social-btn" href="${s.url}" target="_blank" rel="noopener">${s.icon}<span><b>${s.nome}</b><small>@${esc(s.handle)}</small></span></a>`).join("")}</div>`;
-}
+const socialIcone = () => { const S = R.social || {}, u = { tiktok: ["TikTok", `https://www.tiktok.com/@${S.tiktok}`], instagram: ["Instagram", `https://www.instagram.com/${S.instagram}/`], facebook: ["Facebook", `https://www.facebook.com/${S.facebook}`] };
+  return `<div class="social-ico notranslate">${Object.keys(u).filter((k) => S[k]).map((k) => `<a href="${u[k][1]}" target="_blank" rel="noopener">${ICONS[k]}<span>${u[k][0]}</span></a>`).join("")}</div>`; };
 /* Eventi e promozioni: li gestisce lo staff dalla pagina Gestore. Se il servizio non risponde si usano quelli di config.js */
 let EVENTI = null;
 /* Conta ogni volta che il sito viene aperto, senza nome e senza cookie.
@@ -250,7 +243,7 @@ function contaVisita(subito) {
 window.addEventListener("pagehide", () => { if (visitaInSospeso) contaVisita(true); });
 document.addEventListener("visibilitychange", () => { if (document.hidden && visitaInSospeso) contaVisita(true); });
 /* ------------------------------------------------------------------ */
-/* Prima visita: avviso cookie, poi un piccolo tour animato del sito    */
+/* Prima visita: solo una riga sui cookie. Il giro guidato è in Account  */
 /* ------------------------------------------------------------------ */
 const CONSENSO = "yugo-consenso"; // "si" = accetta anche il contatore anonimo delle visite, "no" = solo cookie tecnici
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -271,15 +264,12 @@ const ICO = {
   account: '<svg viewBox="0 0 24 24" width="46" height="46" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="8.5" r="3.5"></circle><path d="M3.5 20a6.5 6.5 0 0 1 13 0"></path><path d="M18.5 9.5a2.5 2.5 0 0 1 2.5 2.5c0 2 1 2.5 1 2.5h-7s1-.5 1-2.5a2.5 2.5 0 0 1 2.5-2.5ZM17.5 17h2"></path></svg>'
 };
 function mostraCookie(forza) {
-  if (!forza && lsGet(CONSENSO)) return avviaTour();
+  if (!forza && lsGet(CONSENSO)) return;
   if ($("#cookie-bar")) return;
   const d = document.createElement("div");
   d.id = "cookie-bar"; d.className = "cookie-bar"; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Cookie e privacy");
-  d.innerHTML = `<div class="cookie-in"><span class="cookie-ico">${ICO.cookie}</span><div>
-      <b>Cookie e privacy</b>
-      <p>Usiamo solo cookie tecnici necessari (lingua, carrello, accesso) e contiamo le visite in modo anonimo. Se accetti, ricordiamo anche se sei già passato. Niente pubblicità né profilazione.</p>
-      <a href="privacy.html">Informativa privacy</a></div></div>
-    <div class="cookie-btns"><button type="button" class="btn btn-ghost btn-sm" data-ck="no">Solo necessari</button><button type="button" class="btn btn-gold btn-sm" data-ck="si">Accetta</button></div>`;
+  d.innerHTML = `<p><span>Usiamo solo cookie tecnici. Possiamo ricordare se sei già passato di qui?</span> <a href="privacy.html">Privacy</a></p>
+    <div class="cookie-btns"><button type="button" class="btn btn-ghost btn-sm" data-ck="no">No</button><button type="button" class="btn btn-gold btn-sm" data-ck="si">Sì</button></div>`;
   document.body.appendChild(d);
   requestAnimationFrame(() => requestAnimationFrame(() => d.classList.add("on")));
   d.addEventListener("click", (e) => {
@@ -287,7 +277,6 @@ function mostraCookie(forza) {
     lsSet(CONSENSO, b.dataset.ck);
     d.classList.remove("on"); setTimeout(() => d.remove(), 400);
     if (visitaInSospeso) contaVisita(true);
-    if (!forza) setTimeout(() => avviaTour(), 500);
   });
 }
 const TOUR = [
@@ -298,10 +287,8 @@ const TOUR = [
   { go: "ordina", ico: ICO.promo, t: "Ordina e segui l'ordine", d: "Scegli i piatti, scrivi nome e telefono e invii: senza account. Poi vedi quando lo prepariamo e quando arriva." },
   { go: "account", ico: ICO.account, t: "Il tuo account", d: "Prenotazioni e ordini in un posto, notifiche se cambia qualcosa e Yugo come app sul telefono." }
 ];
-function avviaTour(forza) {
-  if (!forza && lsGet("yugo-tour")) return;
+function avviaTour() {
   if ($("#tour")) return;
-  lsSet("yugo-tour", "1");
   let i = 0;
   const o = document.createElement("div");
   o.id = "tour"; o.className = "tour"; o.setAttribute("role", "dialog"); o.setAttribute("aria-modal", "true"); o.setAttribute("aria-label", "Tour del sito");
@@ -333,7 +320,7 @@ function avviaTour(forza) {
   disegna(); requestAnimationFrame(() => requestAnimationFrame(() => o.classList.add("on")));
 }
 document.addEventListener("click", (e) => {
-  if (e.target.closest("[data-tour]")) { e.preventDefault(); avviaTour(true); }
+  if (e.target.closest("[data-tour]")) { e.preventDefault(); avviaTour(); }
   if (e.target.closest("[data-cookie]")) { e.preventDefault(); mostraCookie(true); }
 });
 // Se il sito resta aperto in background (succede spesso su iPhone) e lo riapri dopo almeno 30 minuti, conta di nuovo
@@ -359,7 +346,6 @@ function promoAttive() {
 /* Le offerte attive stanno direttamente in home, sotto i due pulsanti grandi */
 function renderPromo() {
   const list = promoAttive();
-  $("#home-social").innerHTML = socialLinks();
   const box = $("#home-offerte"); if (!box) return;
   box.hidden = !list.length;
   box.innerHTML = list.length ? `<h2 class="offerte-tit">Offerte di adesso</h2>
@@ -663,25 +649,25 @@ async function renderLanding(code) {
 /* ------------------------------------------------------------------ */
 const VIEWS = ["home", "menu", "prenota", "promo", "account", "invito"];
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
+let vistaOra = "home";
 function go(view, push = true) {
-  /* "Ordina" = menu già pronto per ordinare a casa */
-  if (view === "ordina") {
-    if (ORD) { MODO = "casa"; try { sessionStorage.setItem("yugo-modo", MODO); } catch { /* ok */ } mostraModo(); menuReset(); }
-    view = "menu";
-  }
+  /* «Menu» = menu del ristorante · «Ordina» = menu da casa, già pronto per ordinare */
+  const daCasa = view === "ordina" && !!ORD;
+  if (view === "ordina" || view === "menu") { cambiaModo(daCasa ? "casa" : "ristorante"); view = "menu"; }
   const allaPromo = view === "promo"; if (allaPromo) view = "account";
   if (!VIEWS.includes(view)) view = "home";
   VIEWS.forEach((v) => { $("#view-" + v).hidden = v !== view; });
   document.querySelectorAll(".tab").forEach((t) => t.toggleAttribute("aria-current", false));
-  const active = document.querySelector(`.tab[data-go="${view === "menu" && MODO === "casa" && ORD ? "ordina" : view}"]`);
+  const active = document.querySelector(`.tab[data-go="${daCasa ? "ordina" : view}"]`);
   if (active) active.setAttribute("aria-current", "page");
   if (view === "prenota") renderBooking();
   if (view === "account") renderAccount();
   if (view === "account" || view === "promo") renderInvite();
   if (view === "home") { requestAnimationFrame(drawWaves); disegnaTracker(); }
+  vistaOra = daCasa ? "ordina" : view;
   if (typeof aggiornaBarra === "function") aggiornaBarra();
   if (allaPromo) setTimeout(() => $("#invite-area")?.scrollIntoView({ behavior: "smooth", block: "start" }), 400);
-  if (push) { try { history.replaceState(null, "", (view === "invito" ? location.search : location.pathname) + "#" + view); } catch { /* frame senza history */ } }
+  if (push) { try { history.replaceState(history.state, "", (view === "invito" ? location.search : location.pathname) + "#" + vistaOra); } catch { /* frame senza history */ } }
   window.scrollTo({ top: 0 });
 }
 document.addEventListener("click", (e) => {
@@ -689,6 +675,34 @@ document.addEventListener("click", (e) => {
   if (!a) return;
   e.preventDefault();
   go(a.dataset.go);
+});
+
+/* Tasto «indietro» di Android e gesto di ritorno dell'iPhone: prima chiude la finestra aperta (carrello, consigli…),
+   poi torna alla pagina di partenza, e solo dopo esce dal sito. Livelli: 0 = pagina di partenza, 1 = altra pagina, 2 = finestra aperta */
+const CHIUDI = "[data-close], [data-x], [data-natan-close], [data-rec='x'], [data-t='skip']";
+const finestraAperta = () => $$(".sheet, .tour").filter((f) => !f.hidden && f.querySelector(CHIUDI)).pop();
+let livello = 0, partenza = null;
+try { livello = (history.state && history.state.yugo) || 0; partenza = (history.state && history.state.da) || null; } catch { /* frame senza history */ }
+document.addEventListener("click", (e) => {
+  if (!e.isTrusted) return;
+  if (partenza === null) partenza = vistaOra;
+  setTimeout(() => {
+    const serve = finestraAperta() ? 2 : vistaOra !== partenza ? 1 : 0;
+    if (serve > livello) { livello = serve; try { history.pushState({ yugo: serve, da: partenza }, ""); } catch { /* ok */ } }
+  }, 60);
+}, true);
+window.addEventListener("popstate", (e) => {
+  const prima = livello; livello = (e.state && e.state.yugo) || 0;
+  const f = finestraAperta();
+  if (f) { f.querySelector(CHIUDI).click(); try { history.replaceState(history.state, "", location.pathname + location.search + "#" + vistaOra); } catch { /* ok */ } return; }
+  if (livello > prima) return go(location.hash.slice(1).split("?")[0] || "home", false);   // freccia «avanti»
+  if (partenza !== null && vistaOra !== partenza && !livello) return go(partenza);
+  if (livello < prima) history.back();   // la finestra era già stata chiusa a mano: questo passo non serve più
+});
+/* Mentre si scrive la barra in basso si toglie: su molti Android salirebbe sopra la tastiera e coprirebbe il campo */
+for (const ev of ["focusin", "focusout"]) document.addEventListener(ev, (e) => {
+  const campo = ev === "focusin" && e.target.matches && e.target.matches("textarea, input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit])");
+  document.body.classList.toggle("scrive", !!campo && matchMedia("(pointer: coarse)").matches);
 });
 
 let toastTimer;
@@ -700,16 +714,40 @@ function toast(msg) {
 /* ------------------------------------------------------------------ */
 /* Home e Menu                                                         */
 /* ------------------------------------------------------------------ */
+/* «Aperto ora · chiude alle 23:00», con le eccezioni dei giorni di festa */
+function statoOra() {
+  const m = (x) => { const [h, n] = x.trim().split(":").map(Number); return h * 60 + n; };
+  const fasce = (g) => { const d = new Date(); d.setDate(d.getDate() + g); const o = orarioDi(isoDate(d)); return /chius/i.test(o) ? [] : o.split("·").map((f) => f.split("–").map((x) => x.trim())); };
+  const ora = oraRoma().min, oggi = fasce(0), dentro = oggi.find(([a, b]) => ora >= m(a) && ora < m(b)), dopo = oggi.find(([a]) => ora < m(a));
+  if (dentro) return { aperto: true, testo: `Aperto ora · chiude alle ${dentro[1]}` };
+  if (dopo) return { testo: `Chiuso · apre alle ${dopo[0]}` };
+  for (let g = 1; g < 9; g++) { const f = fasce(g)[0]; if (f) { const d = new Date(); d.setDate(d.getDate() + g); return { testo: g === 1 ? `Chiuso · apre domani alle ${f[0]}` : `Chiuso · apre ${(R.orari[(d.getDay() + 6) % 7] || {}).giorno} alle ${f[0]}` }; } }
+  return { testo: "Chiuso" };
+}
+function disegnaStato() { const st = statoOra(); $("#home-stato").innerHTML = `<i class="${st.aperto ? "si" : ""}" aria-hidden="true"></i><span>${esc(st.testo)}</span>`; }
+/* Stelle in cima: la media vera dei voti dati al sito (la calcola il server, almeno 5 voti). Si aggiorna ogni 10 minuti */
+let votoQuando = 0;
+async function disegnaVoto() {
+  if (DEMO || !WORKER || Date.now() - votoQuando < 10 * 60e3) return;
+  votoQuando = Date.now();
+  const d = await fetch(WORKER + "/voti").then((r) => r.json()).catch(() => null), el = $("#home-voto");
+  if (!d || !d.media || !el) return;
+  el.innerHTML = `<i class="stelle" style="--v:${d.media * 20}%" aria-hidden="true">★★★★★</i><b>${String(d.media).replace(".", ",")}</b><span>${d.voti} voti al sito</span>`;
+  el.hidden = false;
+}
+/* Un menu Family come pulsante: F1 · 4 piatti + 1 bibita · € 20,00 */
+const famBottone = (f, attr, scelto) => `<button type="button" class="fam-b" ${attr}="${f.i}"${scelto == null ? "" : ` role="tab" aria-selected="${scelto}"`}><b class="notranslate">${esc(f.nome)}</b><em>€ ${euro(f.prezzo)}</em><span>${f.piatti} piatti + ${f.bibite} ${f.bibite === 1 ? "bibita" : "bibite"}</span></button>`;
 function renderHome() {
-  $("#menu-note").textContent = R.notaMenu || "";
+  disegnaVoto();
   $("#hero-slogan").textContent = R.slogan || "";
-  $("#home-formule").previousElementSibling.textContent = R.titoloFormule || "All You Can Eat";
-  $("#home-formule").innerHTML = (R.formule || []).map((f, i) => `<div class="formula f-link" role="button" tabindex="0" data-fam-home="${i}"><span class="f-name">${esc(f.nome)}</span><span class="f-when">${esc(f.quando || "")}</span><span class="f-price">€ ${euro(f.prezzo)}</span></div>`).join("");
-  const regole = (R.regoleFormule || (R.notaFormule ? [R.notaFormule] : [])).filter((r) => !SOSPESA || !/^(Consegna|Costo consegna)/.test(r));
-  $("#home-formule-nota").innerHTML = bannerSospesa() + bannerRiaperta() + (regole.length ? `<ul class="f-regole">${regole.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : "");
-  if (ORD && !$("#home-ordina")) $("#home-formule-nota").insertAdjacentHTML("afterend", `<button class="btn btn-gold btn-block" id="home-ordina" type="button" style="margin-top:14px">${SOSPESA ? "🥡 Ordina da asporto" : "🛵 Ordina da casa"}</button>`);
-  const ay = $("#home-ayce"); if (ay) { ay.hidden = !ayceAttivo(); ay.innerHTML = ayceHTML(true); }
-  $("#home-desc").innerHTML = (R.descrizione || []).map((p) => `<p>${esc(p)}</p>`).join("");
+  $("#home-ordina-sub").hidden = !SOSPESA;
+  if (SOSPESA) $("#home-ordina-sub").textContent = "Solo asporto";
+  const c = R.allYouCanEat, pr = R.allYouCanEatPranzo;
+  $("#home-prezzi").innerHTML = (pr ? `<div><small>Pranzo</small><b>€ ${euro(pr.prezzo)}</b>${pr.prezzoWeekend ? `<span>Sabato, domenica e festivi € ${euro(pr.prezzoWeekend)}</span>` : ""}</div>` : "")
+    + (c ? `<div><small>Cena</small><b>€ ${euro(c.prezzo)}</b><span>Con i piatti speciali</span></div>` : "");
+  $("#home-prezzi-note").innerHTML = [pr && pr.bambini ? `Bambini sotto i 130 cm: pranzo € ${euro(pr.bambini)}, cena € ${euro(c.bambini)}` : "", "Esclusi coperto (€ 2,00), bevande, dolci e caffè"].filter(Boolean).map((r) => `<span>${esc(r)}</span>`).join("<br>");
+  disegnaStato();
+  $("#home-oggi").innerHTML = `<b>Oggi</b> <span>${esc(orarioDi(isoDate(new Date())))}</span>`;
   const todayIdx = (new Date().getDay() + 6) % 7; // lunedì = 0
   $("#home-hours").innerHTML = (R.orari || []).map((o0, i) => {
     // questa settimana: il giorno con un'eccezione mostra l'orario giusto
@@ -719,12 +757,10 @@ function renderHome() {
     return `<dt class="${cls}">${esc(o.giorno)}${i === todayIdx ? " · oggi" : ""}</dt><dd class="${cls}">${o.ore.split("·").map((x) => esc(x.trim())).join("<br>")}</dd>`;
   }).join("");
   avvisoRosso();
-  $("#home-address").textContent = R.indirizzo || "";
+  $("#home-address").innerHTML = `${esc(R.indirizzo || "")}<br><span class="notranslate">Tel. ${esc(R.telefono || "")}</span>`;
   $("#home-maps").href = "https://maps.apple.com/?q=" + encodeURIComponent(`${R.nome} ${R.indirizzo}`);
   const tel = (R.telefono || "").replace(/[^\d+]/g, "");
   $("#home-phone").href = "tel:" + tel;
-  $("#home-phone").textContent = R.telefono ? `Chiama ${R.telefono}` : "Chiama";
-  if (R.instagram) { $("#home-ig").hidden = false; $("#home-ig").href = "https://instagram.com/" + R.instagram; $("#home-ig").textContent = "@" + R.instagram; }
 }
 
 /* ------------------------------------------------------------------ */
@@ -769,8 +805,8 @@ document.addEventListener("click", async (e) => {
 /* Toglie gli asterischi dal testo dei piatti */
 const pul = (s) => String(s ?? "").replace(/\*/g, "").replace(/\s{2,}/g, " ").replace(/\s+([,.])/g, "$1").trim();
 
-/* Dove mangi? "ristorante" o "casa". Si chiede una volta per visita. */
-let MODO = (() => { try { return sessionStorage.getItem("yugo-modo"); } catch { return null; } })();
+/* Quale menu si vede: "ristorante" (scheda Menu) o "casa" (scheda Ordina) */
+let MODO = "ristorante";
 /* Pranzo o cena? Dalle 00:00 alle 16:00 (ora italiana) menu del pranzo, poi quello della cena. */
 function oraRoma() {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Rome", hour: "2-digit", minute: "2-digit", weekday: "short", hour12: false })
@@ -800,27 +836,30 @@ const ayceAttivo = () => {
   return { ...a, prezzo: oraRoma().weekend && a.prezzoWeekend ? a.prezzoWeekend : a.prezzo };
 };
 const aycePrezzo = () => (ayceAttivo() && ayceAttivo().prezzo) || null;
-function ayceHTML(conBottone) {
+function ayceHTML() {
   const a = ayceAttivo(); if (!a) return "";
-  return `<div class="ayce-head"><span><small>${esc(a.quando || "")}</small><b>${esc(a.titolo)}</b></span><span class="ayce-price">€ ${euro(a.prezzo)}</span></div>
-    <ul class="ayce-list">${(a.righe || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
-    ${conBottone ? `<a href="#prenota" data-go="prenota" class="btn btn-gold btn-block">Prenota un tavolo</a>` : ""}`;
+  return `<details class="ayce-d"><summary class="ayce-head"><span><b>${esc(a.titolo)}</b><small>${esc(a.quando || "")}</small></span><span class="ayce-price">€ ${euro(a.prezzo)}</span></summary>
+    <ul class="ayce-list">${(a.righe || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details>`;
 }
 let menuReset = () => {};
 
+function cambiaModo(m) {
+  if (MODO !== m) { MODO = m; menuReset(); }
+  mostraModo();
+}
 function mostraModo() {
-  if (SOSPESA) { const sm = document.querySelector('[data-modo="casa"] small'); if (sm) sm.textContent = "Solo asporto"; }
-  $("#mode-pick").hidden = !!MODO;
-  $("#menu-body").hidden = !MODO;
-  if (!MODO) return;
-  const casa = MODO === "casa";
-  $("#mode-label").innerHTML = casa ? (SOSPESA ? "Menu <b>a casa</b> · solo asporto" : "Menu <b>a casa</b> · asporto e consegna") : "Menu <b>al ristorante</b>";
-  $("#menu-note").textContent = (casa ? R.notaMenuCasa : (aPranzo() ? R.notaMenuPranzo : R.notaMenuCena) || R.notaMenuRistorante) || "";
+  const casa = MODO === "casa", f = (l) => l.map(([a, b]) => `${a}–${b}`).join(" e ");
+  $("#menu-tit").textContent = casa ? "Ordina a casa" : "Menu";
+  $("#menu-note").textContent = casa ? (SOSPESA ? "Solo ritiro al ristorante" : `Consegna (minimo € ${ORD.minimo}) o ritiro`)
+    : (aPranzo() ? R.notaMenuPranzo : R.notaMenuCena) || R.notaMenuRistorante || "";
+  $("#menu-altro").innerHTML = casa ? `<span>Mangi da noi?</span> <a href="#menu" data-go="menu">Vedi il menu del ristorante</a>` : ORD ? `<span>Vuoi mangiare a casa?</span> <a href="#ordina" data-go="ordina">Ordina a casa</a>` : "";
   let pdf = $("#menu-pdf");
-  if (!pdf && R.menuPdfPranzo) { pdf = document.createElement("a"); pdf.id = "menu-pdf"; pdf.className = "menu-pdf"; pdf.target = "_blank"; pdf.rel = "noopener"; pdf.href = R.menuPdfPranzo; pdf.innerHTML = `<span aria-hidden="true">📄</span><span><b>Menu All You Can Eat pranzo</b><small>Sfoglia il menu completo con le foto (PDF)</small></span>`; $("#menu-note").insertAdjacentElement("afterend", pdf); }
-  if (pdf) pdf.hidden = casa;   // solo al ristorante
+  if (!pdf && R.menuPdfPranzo) { pdf = document.createElement("a"); pdf.id = "menu-pdf"; pdf.className = "menu-pdf"; pdf.target = "_blank"; pdf.rel = "noopener"; pdf.href = R.menuPdfPranzo; pdf.innerHTML = `<span aria-hidden="true">📄</span><span><b>Menu All You Can Eat pranzo</b><small>Sfoglia il menu completo con le foto (PDF)</small></span>`; }
+  if (pdf) { pdf.hidden = casa; if (aPranzo()) $("#menu-ayce").after(pdf); else $("#menu-fondo").prepend(pdf); }   // solo al ristorante: a pranzo in alto, a cena in fondo
+  const reg = $("#menu-regole"); reg.hidden = !casa;
+  if (casa) reg.querySelector("ul").innerHTML = [`Ritiro ${f(ORD.fasce)}`, ...(R.regoleFormule || []).filter((r) => !SOSPESA || !/^(Consegna|Costo consegna)/.test(r))].map((r) => `<li>${esc(r)}</li>`).join("");
   const box = $("#menu-ayce");
-  if (box) { box.hidden = casa || !ayceAttivo(); box.innerHTML = casa ? "" : ayceHTML(false); }
+  if (box) { box.hidden = casa || !ayceAttivo(); box.innerHTML = casa ? "" : ayceHTML(); }
   disegnaFamily();
 }
 
@@ -839,28 +878,19 @@ function orarioDi(iso) {
   const ore = (o[dow] || {}).ore || "";
   return /chius/i.test(ore) ? ((o.find((x) => !/chius/i.test(x.ore)) || {}).ore || ore) : ore;
 }
-/* avviso rosso (es. cambio del giorno di chiusura): riquadro in home + finestra una volta al giorno */
+/* avviso rosso (es. cambio del giorno di chiusura): riquadro in home */
 function avvisoRosso() {
   const a = R.avvisoRosso, vivo = a && isoDate(new Date()) <= a.fino;
   let box = $("#avviso-rosso");
   if (!vivo) { if (box) box.remove(); return; }
   const html = `<span class="ar-ico" aria-hidden="true">📢</span><div><b>${esc(a.titolo)}</b><span>${esc(a.testo)}</span></div>`;
-  if (!box) { box = document.createElement("div"); box.id = "avviso-rosso"; box.className = "avviso-rosso"; box.setAttribute("role", "alert"); $(".hero").insertAdjacentElement("afterend", box); }
+  if (!box) { box = document.createElement("div"); box.id = "avviso-rosso"; box.className = "avviso-rosso"; box.setAttribute("role", "alert"); $(".scelte").insertAdjacentElement("afterend", box); }
   box.innerHTML = html;
-  const k = "yugo-avviso-" + a.fino + "-" + isoDate(new Date());
-  if (store.get(k, false) || $("#avviso-pop")) return;
-  store.set(k, true);
-  const pop = document.createElement("div"); pop.id = "avviso-pop"; pop.className = "avviso-pop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-modal", "true");
-  pop.innerHTML = `<div class="ap-card"><span class="ap-ico" aria-hidden="true">📢</span><h2>${esc(a.titolo)}</h2>
-    ${a.testo.split(/(?<=\.)\s+/).map((r) => `<p>${esc(r)}</p>`).join("")}<button class="btn btn-block" type="button">Ho capito</button></div>`;
-  pop.querySelector("button").onclick = () => pop.remove();
-  pop.onclick = (e) => { if (e.target === pop) pop.remove(); };
-  document.body.appendChild(pop);
 }
 /* Chi arriva dal vecchio indirizzo (dominio.js aggiunge ?nuovo=1): glielo diciamo una volta */
 function avvisoIndirizzo() {
   if (!/[?&]nuovo=1/.test(location.search)) return;
-  history.replaceState(null, "", location.pathname + location.search.replace(/[?&]nuovo=1/, "").replace(/^&/, "?") + location.hash);
+  history.replaceState(history.state, "", location.pathname + location.search.replace(/[?&]nuovo=1/, "").replace(/^&/, "?") + location.hash);
   $(".hero").insertAdjacentHTML("afterend", `<div class="avviso-rosso casa" role="status"><span class="ar-ico" aria-hidden="true">🏠</span><div><b>Il nostro nuovo indirizzo è yugosestri.com</b>
     <span>Se avevi Yugo sulla schermata Home del telefono, toglilo e aggiungilo di nuovo da qui. Se avevi un account, accedi di nuovo.</span></div></div>`);
 }
@@ -871,6 +901,8 @@ const bannerRiaperta = () => RIAPERTA ? `<div class="sospeso riaperto" role="sta
 /* Allergeni: numeri del menu stampato (config.js → allergeni) */
 const allergeniDi = (n) => (n != null && (R.allergeni || {})[n]) || [];
 const allergeniRiga = (p) => { const l = allergeniDi(p.n); return l.length ? `<small class="dish-all"><span>Allergeni</span> <span class="notranslate">${l.join(" · ")}</span></small>` : ""; };
+/* Asterisco dei surgelati (config.js → surgelati) */
+const stella = (p) => (R.surgelati || []).includes(p.n) ? `<i class="stella" title="Può contenere ingredienti surgelati">*</i>` : "";
 const allergeniNomi = (l) => l.map((x) => `<span>${esc((R.allergeniNomi || {})[x] || x)}</span>`).join(", ");
 let carrello = store.get("yugo-carrello", {});
 const chiave = (p) => String(p.n != null ? p.n : p.nome);
@@ -883,6 +915,7 @@ const salvaCarrello = () => store.set("yugo-carrello", carrello);
 const FORMULE = (R.formule || []).map((f, i) => ({ ...f, i, piatti: parseInt(f.quando, 10) || 0, bibite: parseInt((String(f.quando).match(/\+\s*(\d+)\s*bibit/) || [])[1], 10) || 0 }));
 let FAM = store.get("yugo-family", null);
 if (FAM == null || !FORMULE[FAM]) FAM = null;
+let FAMVEDI = FAM != null;   // nella pagina Ordina: false = «Piatti singoli», true = «Menu Family»
 function famAtt() { return ORD && MODO === "casa" && FAM != null ? FORMULE[FAM] : null; }
 function famBlocco(p, f) {
   const n = pezzi(), q = (carrello[chiave(p)] || {}).q || 0;
@@ -899,22 +932,19 @@ function scegliFamily(i) {
   const nuovo = i === "" || i == null ? null : Number(i);
   if (nuovo === FAM) return;
   if (pezzi()) { carrello = {}; salvaCarrello(); toast("Hai cambiato menu: l'ordine è stato svuotato."); }
-  FAM = nuovo; store.set("yugo-family", FAM);
+  FAM = nuovo; if (nuovo != null) FAMVEDI = true; store.set("yugo-family", FAM);
   disegnaFamily(); menuReset(); aggiornaBarra();
 }
 function disegnaFamily() {
   let box = $("#menu-family");
   if (!box && $("#menu-ayce")) { box = document.createElement("div"); box.id = "menu-family"; box.className = "fam-bar"; $("#menu-ayce").after(box); }
   if (!box) return;
-  const vedi = !!ORD && MODO === "casa" && FORMULE.length > 0;
+  const vedi = !!ORD && MODO === "casa" && FORMULE.length > 0, f = famAtt(), daScegliere = vedi && FAMVEDI && !f;
+  $("#menu-list").hidden = $("#menu-chips").hidden = daScegliere;
   box.hidden = !vedi; if (!vedi) { box.innerHTML = ""; return; }
-  const f = famAtt();
-  box.innerHTML = `<div class="fam-chips" role="tablist" aria-label="Menu Family">
-      <button type="button" class="chip" role="tab" data-fam="" aria-selected="${!f}">Alla carta</button>
-      ${FORMULE.map((x) => `<button type="button" class="chip" role="tab" data-fam="${x.i}" aria-selected="${f === x}">${esc(x.nome.replace(/^Family\s*/i, ""))} · € ${euro(x.prezzo)}</button>`).join("")}
-    </div>
-    ${f ? `<p class="fam-info"><b>${esc(f.nome)}</b> · ${esc(f.quando)}</p><p class="fam-count"></p>`
-      : `<p class="hint">Scegli un menu Family: i piatti sono inclusi nel prezzo.</p>`}`;
+  box.innerHTML = `${bannerSospesa()}${bannerRiaperta()}<div class="tabs2" role="tablist" aria-label="Come vuoi ordinare?">
+      <button type="button" role="tab" data-comeordino="piatti" aria-selected="${!FAMVEDI}">Piatti singoli</button><button type="button" role="tab" data-comeordino="family" aria-selected="${FAMVEDI}">Menu Family</button></div>
+    ${FAMVEDI ? `<p class="fam-testo">Prezzo fisso, bibite incluse. Quanti piatti vuoi?</p><div class="fam-griglia" role="tablist">${FORMULE.map((x) => famBottone(x, "data-fam", f === x)).join("")}</div>${f ? `<p class="fam-count"></p>` : ""}` : ""}`;
   aggiornaFam();
 }
 function aggiornaFam() {
@@ -925,13 +955,10 @@ function aggiornaFam() {
 }
 document.addEventListener("click", (e) => {
   const b = e.target.closest("#menu-family [data-fam]"); if (b) return scegliFamily(b.dataset.fam);
-  const h = e.target.closest("[data-fam-home], #home-ordina"); if (!h || !ORD) return;
-  MODO = "casa"; try { sessionStorage.setItem("yugo-modo", MODO); } catch { /* ok */ }
-  if (h.dataset.famHome != null) scegliFamily(h.dataset.famHome);
-  mostraModo(); menuReset(); aggiornaBarra(); go("menu");
+  const c = e.target.closest("[data-comeordino]"); if (!c) return;
+  FAMVEDI = c.dataset.comeordino === "family";
+  if (!FAMVEDI && FAM != null) scegliFamily(""); else disegnaFamily();
 });
-/* Cambio "Al ristorante / A casa": aggiorna quale tab è acceso */
-document.addEventListener("click", (e) => { if (e.target.closest("[data-modo], #mode-change")) setTimeout(() => { if (!$("#view-menu").hidden) { document.querySelectorAll(".tab").forEach((t) => t.toggleAttribute("aria-current", false)); const a = document.querySelector(`.tab[data-go="${MODO === "casa" && ORD ? "ordina" : "menu"}"]`); if (a) a.setAttribute("aria-current", "page"); } }, 0); });
 
 function qtyHTML(p) {
   const k = chiave(p), q = (carrello[k] && carrello[k].q) || 0;
@@ -1604,7 +1631,7 @@ let pagInCorso = false;
 async function controllaPagamento(torna) {   // torna: "pagato", "nonpagato" oppure niente (controllo silenzioso)
   const sosp = store.get("yugo-pagamento", null);
   const q = new URLSearchParams(location.search), id = q.get("pagato") || q.get("nonpagato") || (sosp && Date.now() - sosp.quando < 864e5 ? sosp.id : "");
-  if (q.get("pagato") || q.get("nonpagato")) { torna = q.get("pagato") ? "pagato" : "nonpagato"; history.replaceState(null, "", location.pathname + location.hash); }
+  if (q.get("pagato") || q.get("nonpagato")) { torna = q.get("pagato") ? "pagato" : "nonpagato"; history.replaceState(history.state, "", location.pathname + location.hash); }
   if (!id || !SU_DOMINIO || pagInCorso) return;
   pagInCorso = true;
   const apri = (html) => { $("#ord-body").innerHTML = `<div class="ord-ok">${html}</div>`; $("#carrello").hidden = false; document.documentElement.classList.add("no-scroll"); };
@@ -1642,7 +1669,7 @@ function renderMenu() {
     $("#menu-list").classList.toggle("shop", shop);
     $("#menu-list").innerHTML = cats.map((c, i) => (sel === "all" || String(i) === sel) ? `
       <section class="menu-cat"><h2>${esc(c.categoria)}</h2>
-        ${c.piatti.map((p, j) => c.extra ? `<div class="dish">${p.n != null ? `<span class="dish-n">${esc(p.n)}</span>` : `<span></span>`}<span class="dish-name">${esc(pul(p.nome))}</span><span class="dish-price">${p.prezzo != null ? "€ " + euro(p.prezzo) : ""}</span>${p.desc ? `<span class="dish-sub">${esc(pul(p.desc))}</span>` : ""}</div>` : `<div class="dish${p.desc ? " has-desc" : ""}">${p.n != null ? `<span class="dish-n">${esc(p.n)}</span>` : `<span></span>`}<span class="dish-name">${esc(pul(p.nome))}${p.max1 ? `<small class="dish-max">max 1 a persona</small>` : ""}${allergeniRiga(p)}</span><span class="dish-price">${p.prezzo != null ? "€ " + euro(famAtt() ? 0 : p.prezzo) : ""}</span>${shop && p.prezzo != null ? qtyHTML(p) : ""}${p.desc ? `<button type="button" class="dish-more" aria-expanded="false" aria-controls="dd-${i}-${j}"><span>Ingredienti</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div class="dish-desc" id="dd-${i}-${j}"><div>${esc(pul(p.desc))}</div></div>` : ""}</div>`).join("")}
+        ${c.piatti.map((p, j) => c.extra ? `<div class="dish">${p.n != null ? `<span class="dish-n">${esc(p.n)}</span>` : `<span></span>`}<span class="dish-name">${esc(pul(p.nome))}</span><span class="dish-price">${p.prezzo != null ? "€ " + euro(p.prezzo) : ""}</span>${p.desc ? `<span class="dish-sub">${esc(pul(p.desc))}</span>` : ""}</div>` : `<div class="dish${p.desc ? " has-desc" : ""}">${p.n != null ? `<span class="dish-n">${esc(p.n)}</span>` : `<span></span>`}<span class="dish-name">${esc(pul(p.nome))}${stella(p)}${p.max1 ? `<small class="dish-max">max 1 a persona</small>` : ""}${allergeniRiga(p)}</span><span class="dish-price">${p.prezzo != null && !famAtt() ? "€ " + euro(p.prezzo) : ""}</span>${shop && p.prezzo != null ? qtyHTML(p) : ""}${p.desc ? `<button type="button" class="dish-more" aria-expanded="false" aria-controls="dd-${i}-${j}"><span>Ingredienti</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div class="dish-desc" id="dd-${i}-${j}"><div>${esc(pul(p.desc))}</div></div>` : ""}</div>`).join("")}
       </section>` : "").join("");
     // ricorda il piatto di ogni riga, serve al carrello
     const flat = []; cats.forEach((c, i) => { if (sel === "all" || String(i) === sel) c.piatti.forEach((p) => flat.push(p)); });
@@ -1653,40 +1680,24 @@ function renderMenu() {
     cats = menuAttivo();
     chips.innerHTML = `<button class="chip" role="tab" aria-selected="true" data-cat="all" id="chip-all">Tutto</button>` +
       cats.map((c, i) => `<button class="chip" role="tab" aria-selected="false" data-cat="${i}" id="chip-${i}">${esc(c.categoria)}</button>`).join("");
-    $("#cat-label").textContent = "Categorie";
     draw("all");
   };
-  const toggle = $("#cat-toggle");
-  const apriCat = (open) => { chips.hidden = !open; toggle.setAttribute("aria-expanded", String(open)); };
-  toggle.addEventListener("click", () => apriCat(chips.hidden));
   chips.addEventListener("click", (e) => {
     const b = e.target.closest(".chip"); if (!b) return;
-    chips.querySelectorAll(".chip").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
-    $("#cat-label").textContent = b.dataset.cat === "all" ? "Categorie" : b.textContent;
+    chips.querySelectorAll("[role=tab]").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
     draw(b.dataset.cat);
-    apriCat(false);
-    $("#menu-list").scrollIntoView({ behavior: "smooth", block: "start" });
-  });
-  $("#ai-open").addEventListener("click", apriConsiglio);
-  // Scelta "Al ristorante" / "A casa"
-  $("#mode-pick").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-modo]"); if (!b) return;
-    MODO = b.dataset.modo;
-    try { sessionStorage.setItem("yugo-modo", MODO); } catch { /* ok */ }
-    mostraModo(); menuReset(); apriCat(false); aggiornaBarra();
-    window.scrollTo({ top: 0 });
-  });
-  $("#mode-change").addEventListener("click", () => {
-    MODO = null;
-    try { sessionStorage.removeItem("yugo-modo"); } catch { /* ok */ }
-    mostraModo(); aggiornaBarra(); window.scrollTo({ top: 0 });
+    b.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+    const y = $("#menu-list").getBoundingClientRect().top + scrollY - chips.offsetHeight - document.querySelector(".topbar").offsetHeight - 8;
+    if (scrollY > y) window.scrollTo({ top: y, behavior: "smooth" });   // se si era più in basso, torna all'inizio della categoria
   });
   $("#cart-bar").addEventListener("click", apriCarrello);
+  $("#ai-open").addEventListener("click", apriConsiglio);
   menuReset();
   mostraModo();
   // Alle 16:00 (e a mezzanotte) il menu passa da solo da pranzo a cena e viceversa
   let ultimoServizio = servizio();
   const controllaServizio = () => {
+    disegnaStato(); disegnaVoto();
     const s = servizio(); if (s === ultimoServizio) return;
     ultimoServizio = s; renderHome(); mostraModo(); menuReset();
   };
@@ -1702,6 +1713,8 @@ function renderMenu() {
       if (Number(qb.dataset.d) > 0) { const q = dish.querySelector(".qty"); q.classList.add("pop"); }
       return;
     }
+    const al = e.target.closest(".dish-all");
+    if (al) { const p = al.closest(".dish").__p; if (p) return toast(allergeniDi(p.n).map((x) => (R.allergeniNomi || {})[x] || x).join(", ")); }
     const d = e.target.closest(".dish.has-desc"); if (!d) return;
     const b = d.querySelector(".dish-more"), open = b.getAttribute("aria-expanded") !== "true";
     b.setAttribute("aria-expanded", String(open)); d.classList.toggle("open", open);
@@ -2273,7 +2286,12 @@ async function start() {
   contaVisita();
   /* Natan tolto: avviaNatan(); */
   avviaRecensione();
-  dopoIngresso(() => { if (!ANTEPRIMA) mostraCookie(); });
+  if (!ANTEPRIMA) {   // la domanda sui cookie arriva quando il cliente ha iniziato a usare il sito, così non copre i pulsanti
+    let fatto = false; const chiedi = () => { if (fatto) return; fatto = true; dopoIngresso(() => mostraCookie()); };
+    window.addEventListener("scroll", () => { if (scrollY > 260) chiedi(); }, { passive: true });
+    document.addEventListener("click", (e) => { if (e.target.closest("[data-go]")) setTimeout(chiedi, 1500); });
+    setTimeout(chiedi, 25000);
+  }
   requestAnimationFrame(drawWaves);
   const initial = (location.hash || "").replace("#", "");
   if (INVITO) { go("invito", false); renderLanding(INVITO); }
@@ -2513,3 +2531,4 @@ function avviaNatan() {
 }
 
 start();
+window.yugoPartito = true;   // lo legge dominio.js: se manca, il telefono è troppo vecchio per il sito

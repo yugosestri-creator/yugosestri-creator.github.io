@@ -8,19 +8,22 @@
 
   root.classList.add("fx");
   if (reduce) root.classList.add("fx-still");
+  /* telefoni poco potenti: niente sfocature né neve, così il sito resta veloce */
+  const lite = (navigator.deviceMemory && navigator.deviceMemory <= 3) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4 && /Android/i.test(navigator.userAgent)) || !!(navigator.connection && navigator.connection.saveData);
+  if (lite) root.classList.add("fx-lite");
 
   /* ---------- 1. Intro: il logo si accende in oro ---------- */
   function intro() {
     let seen = false;
     try { seen = sessionStorage.getItem("yugo-intro") === "1"; sessionStorage.setItem("yugo-intro", "1"); } catch { /* ok */ }
-    const logo = $(".hero-logo img");
+    const logo = $(".brand-logo");
     if (seen || reduce || !logo) return;
     const el = document.createElement("div");
     el.className = "fx-intro";
     el.innerHTML = `<div class="fx-intro-logo"><img src="${logo.src}" alt=""><span class="fx-intro-line"></span>${SVG_BACCHETTE}</div>`;
     document.body.appendChild(el);
-    setTimeout(() => el.classList.add("out"), 2000);
-    setTimeout(() => el.remove(), 2800);
+    setTimeout(() => el.classList.add("out"), 1500);
+    setTimeout(() => el.remove(), 2200);
   }
 
   /* ---------- 2. Onde di puntini dorati che si muovono + scintille ---------- */
@@ -82,7 +85,7 @@
   }
 
   /* ---------- 4. Comparsa degli elementi mentre scorri ---------- */
-  const REVEAL = ".block, .formula, .dish, .menu-cat h2, .card, .ticket, .bitem, .view-head, .notice, .hours dt, .hours dd, .chip";
+  const REVEAL = ".block, .azione, .fam-b, .avviso-rosso, .formula, .dish, .menu-cat h2, .card, .ticket, .bitem, .view-head, .notice, .hours dt, .hours dd, .chip";
   let io = null;
   function reveal(scope = document) {
     const els = $$(REVEAL, scope).filter((el) => !el.classList.contains("fx-r"));
@@ -102,7 +105,7 @@
 
   /* ---------- 5. Prezzi che contano fino al valore ---------- */
   function countUp(scope = document) {
-    $$(".f-price", scope).forEach((el) => {
+    $$(".f-price, .prezzi b, .ayce-price", scope).forEach((el) => {
       if (el.dataset.fx || reduce) return; el.dataset.fx = "1";
       const m = el.textContent.match(/([\d.]+),(\d{2})/); if (!m) return;
       const target = parseFloat(m[1].replace(/\./g, "") + "." + m[2]);
@@ -124,7 +127,7 @@
 
   /* ---------- 6. Onda al tocco su pulsanti e chip ---------- */
   document.addEventListener("pointerdown", (e) => {
-    const b = e.target.closest(".btn, .chip, .tab, .tabs2 button, .stepper button, .topbar-cta");
+    const b = e.target.closest(".tabs2 button, .stepper button");
     if (!b || reduce) return;
     const r = b.getBoundingClientRect();
     const s = document.createElement("span");
@@ -162,16 +165,19 @@
   }
 
   /* ---------- 9. Cambio pagina animato + indicatore della scheda ---------- */
+  let ultimo = 0;
   function views() {
     const tabbar = $(".tabbar");
     const ind = document.createElement("span"); ind.className = "fx-tab-ind"; tabbar?.appendChild(ind);
     const placeInd = () => {
       const a = $('.tab[aria-current="page"]'); if (!a || !tabbar) return;
       const r = a.getBoundingClientRect(), tr = tabbar.getBoundingClientRect();
-      ind.style.transform = `translateX(${r.left - tr.left + r.width / 2 - 3}px)`; ind.style.opacity = 1;
+      ind.style.width = r.width + "px"; ind.style.transform = `translateX(${r.left - tr.left}px)`; ind.style.opacity = 1;
     };
     $$(".view").forEach((v) => new MutationObserver(() => {
       if (!v.hidden) {
+        const posto = ["home", "menu", "prenota", "account"].indexOf(v.id.slice(5));   // la pagina entra dal lato giusto, come nelle app
+        v.style.setProperty("--dx", posto < 0 || ultimo < 0 || posto === ultimo ? "0px" : posto > ultimo ? "38px" : "-38px"); ultimo = posto;
         v.classList.remove("fx-enter"); void v.offsetWidth; v.classList.add("fx-enter");
         reveal(v); countUp(v); placeInd();
         if (v.id === "view-home") { wavesResize(); }
@@ -184,7 +190,7 @@
 
   /* ---------- 10. Contenuti nuovi (menu, prenotazione, account) ---------- */
   function watchContent() {
-    ["#menu-list", "#book-area", "#account-area", "#home-formule", "#menu-chips"].forEach((sel) => {
+    ["#menu-list", "#book-area", "#account-area", "#menu-family", "#menu-chips"].forEach((sel) => {
       const el = $(sel); if (!el) return;
       new MutationObserver(() => { reveal(el); countUp(el); if (sel === "#book-area" && $(".ticket", el)) celebrate($(".ticket", el)); })
         .observe(el, { childList: true, subtree: true });
@@ -321,21 +327,95 @@
     scan();
   }
 
-  /* ---------- 12. Riflesso dorato che passa sul logo ---------- */
-  function sheen() {
-    const img = $(".hero-logo img"); if (!img) return;
-    const wrap = img.parentElement;
-    wrap.style.setProperty("--logo", `url("${img.src}")`);
-    wrap.classList.add("fx-sheen");
+  /* ---------- 20. Feste: poche cose e solo nella Home (lucine, saluto, qualche fiocco o fuoco dietro al titolo). Si accendono da sole con la data ---------- */
+  function feste() {
+    const cfg = (window.YUGO_CONFIG || {}).ristorante || {}, prova = (location.search.match(/[?&]festa=(natale|capodanno|no)/) || [])[1];
+    const [anno, mese, giorno] = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Rome" }).split("-").map(Number), md = mese * 100 + giorno;
+    const tema = prova || (cfg.temaFeste === false ? "" : md >= 1208 && md <= 1226 ? "natale" : md >= 1227 || md <= 106 ? "capodanno" : "");
+    if (!tema || tema === "no") return;
+    root.dataset.festa = tema;
+    const natale = tema === "natale";
+    lucine(["#FFD98A", "#FFF3D6", "#F6BE5F", "#FFFFFF"]);   // luce calda, senza rosso e verde: il sito resta quello di Yugo
+    // il saluto prende il posto della riga piccola sopra al titolo, solo nei giorni giusti: niente di più da leggere
+    const riga = $("#hero-dove"), saluto = md >= 1224 && md <= 1226 ? "Buon Natale da Yugo!" : md === 1231 ? `Buon ${anno + 1} da Yugo!` : md === 101 ? `Buon ${anno} da Yugo!` : "";
+    if (riga && saluto) riga.textContent = saluto;
+    if (reduce || lite) return;
+    if (natale) neve(); else fuochi();
   }
-
+  /* un filo di lucine sotto la barra in alto */
+  function lucine(colori) {
+    const bar = $(".topbar"); if (!bar) return;
+    const box = document.createElement("div"); box.className = "luci"; box.setAttribute("aria-hidden", "true"); bar.appendChild(box);
+    const casa = $("#view-home"), vedi = () => box.classList.toggle("via", !casa || casa.hidden); vedi();   // solo nella pagina iniziale
+    if (casa) new MutationObserver(vedi).observe(casa, { attributes: true, attributeFilter: ["hidden"] });
+    const disegna = () => {
+      const w = bar.clientWidth, archi = Math.max(2, Math.round(w / 190)), l = w / archi, giu = 13, per = 4; let d = "M0 2", h = "";
+      for (let a = 0; a < archi; a++) {
+        d += ` Q${(a + .5) * l} ${2 + giu * 2} ${(a + 1) * l} 2`;
+        for (let k = 0; k < per; k++) { const t = (k + .5) / per, i = a * per + k; h += `<i style="left:${((a + t) * l).toFixed(1)}px;top:${(2 + 4 * giu * t * (1 - t)).toFixed(1)}px;--c:${colori[i % colori.length]};--t:${(-(i * 0.37) % 2.6).toFixed(2)}s"></i>`; }
+      }
+      box.innerHTML = `<svg><path d="${d}"/></svg>${h}`;
+    };
+    disegna(); window.addEventListener("resize", () => { clearTimeout(lucine.t); lucine.t = setTimeout(disegna, 200); });
+  }
+  /* qualche fiocco dietro al titolo, mai sopra ai testi. Si ferma quando il titolo non si vede */
+  function neve() {
+    const hero = $(".hero"); if (!hero) return;
+    const c = document.createElement("canvas"); c.className = "fx-neve"; c.setAttribute("aria-hidden", "true"); hero.appendChild(c);
+    const g = c.getContext("2d"), dpr = Math.min(2, devicePixelRatio || 1); let w = 0, h = 0, f = [], prima = 0;
+    const misura = () => { const r = c.getBoundingClientRect(); if (!r.width) return; w = r.width; h = r.height; c.width = w * dpr; c.height = h * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0); if (!f.length) f = Array.from({ length: Math.min(46, Math.round(w / 14)) }, () => fiocco(false)); };
+    const fiocco = (alto) => { const z = Math.random(); return { x: Math.random() * w, y: alto ? -6 : Math.random() * h, z, r: 0.8 + z * z * 2.1, v: 0.25 + z * 0.7, o: Math.random() * 6.28, a: 0.2 + z * 0.4 }; };
+    misura(); window.addEventListener("resize", misura);
+    const passo = (t) => {
+      requestAnimationFrame(passo);
+      if (document.hidden || !waves.visible || t - prima < 28) return;
+      if (!w) return misura();
+      const dt = Math.min(3, (t - prima) / 16.7); prima = t; g.clearRect(0, 0, w, h); g.fillStyle = "#fff";
+      for (let i = 0; i < f.length; i++) {
+        const p = f[i]; p.y += p.v * dt; p.x += (Math.sin(t * 0.0006 + p.o) * 0.4 + 0.08) * (0.4 + p.z) * dt;
+        if (p.y > h + 6) f[i] = fiocco(true); if (p.x > w + 6) p.x = -6;
+        g.globalAlpha = p.a; g.beginPath(); g.arc(p.x, p.y, p.r, 0, 6.283); g.fill();
+      }
+      g.globalAlpha = 1;
+    };
+    requestAnimationFrame(passo);
+  }
+  /* fuochi d'artificio dietro al titolo, solo quando si vede */
+  function fuochi() {
+    const hero = $(".hero"); if (!hero) return;
+    const c = document.createElement("canvas"); c.className = "fx-fuochi"; c.setAttribute("aria-hidden", "true"); hero.appendChild(c);
+    const g = c.getContext("2d"), dpr = Math.min(2, devicePixelRatio || 1); let w = 0, h = 0, razzi = [], sc = [], pross = 300, prima = 0;
+    const misura = () => { const r = c.getBoundingClientRect(); w = r.width; h = r.height; c.width = w * dpr; c.height = h * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0); };
+    misura(); window.addEventListener("resize", misura);
+    const C = [["#F6D27A", "#FFF3D0"], ["#FFFFFF", "#CFE3FF"], ["#C3A3FF", "#F2E9FF"], ["#FF9AA8", "#FFE1E5"]];
+    const passo = (t) => {
+      requestAnimationFrame(passo);
+      if (document.hidden || !waves.visible) { prima = t; return; }
+      const dt = Math.min(2.5, (t - prima) / 16.7); prima = t; if (!w) misura();
+      if ((pross -= dt * 16.7) < 0) { pross = 1500 + Math.random() * 2200; razzi.push({ x: w * (0.12 + Math.random() * 0.76), y: h, vy: -(h * 0.0125 + Math.random() * 1.6), a: h * (0.14 + Math.random() * 0.34), c: C[(Math.random() * C.length) | 0] }); }
+      g.clearRect(0, 0, w, h); g.globalCompositeOperation = "lighter";
+      razzi = razzi.filter((r) => {
+        r.y += r.vy * dt; g.globalAlpha = 0.9; g.strokeStyle = r.c[0]; g.lineWidth = 1.6; g.beginPath(); g.moveTo(r.x, r.y); g.lineTo(r.x, r.y + 14); g.stroke();
+        if (r.y > r.a) return true;
+        const n = 46, v = 1.5 + Math.random() * 1.3;
+        for (let i = 0; i < n; i++) { const a = (i / n) * 6.283, q = v * (0.72 + Math.random() * 0.34); sc.push({ x: r.x, y: r.y, vx: Math.cos(a) * q, vy: Math.sin(a) * q, t: 1, c: r.c[i % 2] }); }
+        return false;
+      });
+      sc = sc.filter((p) => {
+        const x = p.x, y = p.y; p.vx *= 1 - 0.018 * dt; p.vy = p.vy * (1 - 0.018 * dt) + 0.018 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.t -= 0.0125 * dt; if (p.t <= 0) return false;
+        g.globalAlpha = p.t * p.t; g.strokeStyle = p.c; g.lineWidth = 1.7 * p.t + 0.3; g.beginPath(); g.moveTo(x - p.vx * 3, y - p.vy * 3); g.lineTo(p.x, p.y); g.stroke(); return true;
+      });
+      g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
+    };
+    requestAnimationFrame(passo);
+  }
   function start() {
-    intro(); sheen(); tilt(); scrollFx(); views(); watchContent(); watchFx(); volaNelCarrello(); giornoChiuso();
+    intro(); tilt(); scrollFx(); views(); feste(); watchContent(); watchFx(); volaNelCarrello(); giornoChiuso();
     wavesResize(); reveal(); countUp();
     window.addEventListener("resize", () => { clearTimeout(start.t); start.t = setTimeout(wavesResize, 150); });
     const hero = $(".hero");
     if (hero && "IntersectionObserver" in window) new IntersectionObserver((en) => { waves.visible = en[0].isIntersecting; }).observe(hero);
-    if (!reduce) waves.raf = requestAnimationFrame(loop);
+    if (!reduce && $("#waves")) waves.raf = requestAnimationFrame(loop);
     window.YugoFX = { resize: wavesResize };
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();

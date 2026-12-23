@@ -9,13 +9,14 @@
   const set = (l) => { try { localStorage.setItem("yugo-lingua", l); } catch { /* ok */ } };
   let lang = /[?&]anteprima=1/.test(location.search) ? "it" : get();   // anteprima dal Gestore: niente scelta lingua
   if (lang && !LOCALI[lang]) lang = null;
+  // Prima visita: la lingua del telefono se è tra le nostre, altrimenti inglese. Si cambia dal mappamondo in alto. Ai motori di ricerca sempre italiano
+  if (!lang) lang = /bot|crawl|spider|slurp|preview|lighthouse/i.test(navigator.userAgent) ? "it" : (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || "it"]).map((x) => String(x).slice(0, 2).toLowerCase()).find((x) => LOCALI[x]) || "en";
   const root = document.documentElement;
 
   const API = window.YUGO_I18N = {
     lingue: LINGUE,
     get lang() { return lang || "it"; },
     get locale() { return LOCALI[lang || "it"]; },
-    scelta: !!lang,
     t: (s) => tr(s) ?? s,
     apri: () => mostraScelta(true)
   };
@@ -145,7 +146,7 @@
       if (e.target.closest("[data-x]") || e.target === d) { if (cambio) d.remove(); return; }
       const b = e.target.closest("[data-l]"); if (!b) return;
       const nuova = b.dataset.l, prima = lang;
-      set(nuova); lang = nuova; API.scelta = true;
+      set(nuova); lang = nuova;
       if (prima && prima !== nuova) { location.reload(); return; }
       d.classList.add("out"); setTimeout(() => d.remove(), 350);
       etichetta(); carica(nuova);
@@ -169,6 +170,6 @@
   }
 
   carica(lang || "it");
-  const pronto = () => { etichetta(); if (!lang) mostraScelta(false); };
+  const pronto = () => etichetta();
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", pronto, { once: true }); else pronto();
 })();
