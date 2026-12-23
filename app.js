@@ -161,9 +161,9 @@ async function notifyTelegram(b, tipo = "nuova") {
   const tg = CFG.telegram || {};
   try {
     // Collegamento tramite Cloudflare (consigliato: il token resta segreto)
-    if (tg.worker && !DEMO) {
+    if (WORKER && !DEMO) {
       const idToken = await backend.token();
-      const r = await fetch(tg.worker, {
+      const r = await fetch(WORKER + "/prenotazione", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ idToken, tipo, id: b.id, nome: b.nome, persone: b.persone, data: b.data, ora: b.ora, telefono: b.telefono, note: b.note })
@@ -375,7 +375,16 @@ function renderPromo() {
 /* ------------------------------------------------------------------ */
 /* Invita amici: link personale, barra, premi e coupon                 */
 /* ------------------------------------------------------------------ */
-const WORKER = ((CFG.telegram && CFG.telegram.worker) || "").replace(/\/$/, "");
+/* Su yugosestri.com il server è lo stesso del sito; dal vecchio indirizzo si usa quello scritto in config.js */
+const SU_DOMINIO = /(^|\.)yugosestri\.com$/.test(location.hostname);
+const WORKER = SU_DOMINIO ? location.origin : ((CFG.telegram && CFG.telegram.worker) || "").replace(/\/$/, "");
+/* Pagamento online: il server dice se è acceso. Finché è in prova lo vede solo chi apre il sito con ?provapagamenti=1 */
+let PAGA = null;
+const PROVA_PAGA = (() => { try { if (/[?&]provapagamenti=1/.test(location.search)) sessionStorage.setItem("yugo-provapaga", "1"); return sessionStorage.getItem("yugo-provapaga") === "1"; } catch { return false; } })();
+if (SU_DOMINIO && !DEMO) fetch(WORKER + "/pagamenti/stato").then((r) => r.json()).then((d) => {
+  if (!d.attivo || (d.prova && !PROVA_PAGA)) return;
+  PAGA = d; if (!$("#carrello").hidden && $("#o-send")) disegnaCarrello();
+}).catch(() => {});
 const SITO = location.origin + location.pathname.replace(/[^/]*$/, "");
 const linkInvito = (c) => `${SITO}invito/${c}`;
 /* Testo del premio di un coupon (il livello 9 dà due buoni: cena gratis + sconto) */
@@ -845,6 +854,13 @@ function avvisoRosso() {
   pop.onclick = (e) => { if (e.target === pop) pop.remove(); };
   document.body.appendChild(pop);
 }
+/* Chi arriva dal vecchio indirizzo (dominio.js aggiunge ?nuovo=1): glielo diciamo una volta */
+function avvisoIndirizzo() {
+  if (!/[?&]nuovo=1/.test(location.search)) return;
+  history.replaceState(null, "", location.pathname + location.search.replace(/[?&]nuovo=1/, "").replace(/^&/, "?") + location.hash);
+  $(".hero").insertAdjacentHTML("afterend", `<div class="avviso-rosso casa" role="status"><span class="ar-ico" aria-hidden="true">🏠</span><div><b>Il nostro nuovo indirizzo è yugosestri.com</b>
+    <span>Se avevi Yugo sulla schermata Home del telefono, toglilo e aggiungilo di nuovo da qui. Se avevi un account, accedi di nuovo.</span></div></div>`);
+}
 const bannerSospesa = () => SOSPESA ? `<div class="sospeso" role="status"><svg class="cantiere" viewBox="0 0 64 52" width="58" height="47" aria-hidden="true"><defs><clipPath id="cant-clip"><rect x="5" y="12" width="54" height="14" rx="2"></rect></clipPath></defs><circle cx="14" cy="8" r="4" fill="#FF8A00"></circle><circle cx="50" cy="8" r="4" fill="#FF8A00"></circle><rect x="12.5" y="10" width="3" height="3" fill="#6B7280"></rect><rect x="48.5" y="10" width="3" height="3" fill="#6B7280"></rect><rect x="5" y="12" width="54" height="14" rx="2" fill="#F5B700"></rect><g clip-path="url(#cant-clip)" fill="#1F2937"><path d="M2 26 14 12h7L9 26Z"></path><path d="M16 26 28 12h7L23 26Z"></path><path d="M30 26 42 12h7L37 26Z"></path><path d="M44 26 56 12h7L51 26Z"></path></g><rect x="12" y="26" width="4" height="20" fill="#6B7280"></rect><rect x="48" y="26" width="4" height="20" fill="#6B7280"></rect><rect x="7" y="45" width="14" height="4" rx="1.5" fill="#4B5563"></rect><rect x="43" y="45" width="14" height="4" rx="1.5" fill="#4B5563"></rect></svg><div><b>Consegne a domicilio temporaneamente sospese</b><span>Puoi sempre ordinare da asporto e ritirare da noi.</span></div></div>` : "";
 /* Consegne riattivate: per qualche giorno un omino smonta piano piano il cantiere e arriva lo scooter */
 const RIAPERTA = !SOSPESA && ORD && ORD.consegnaRiapertaFino && isoDate(new Date()) <= ORD.consegnaRiapertaFino;
@@ -1174,13 +1190,15 @@ function trackerHTML(o) {
     casa ? ["viaggio", "Il tuo ordine è in viaggio", "Il rider sta arrivando da te. Tieni il telefono vicino!"] : ["pronto", "È pronto: ti aspettiamo!", `Passa a ritirarlo in ${R.indirizzo || "ristorante"}.`],
     ["fine", "Buon appetito!", "Grazie per aver scelto Yugo. A presto!"]
   ];
-  const [anim, tit, sub] = f < 0 ? ["annullato", "Ordine annullato dal ristorante", "Ci dispiace! Lo chef oggi non riesce a prepararlo per quell'orario. Puoi rifarlo con un altro orario oppure chiamarci."] : testi[f];
+  const [anim, tit, sub] = f < 0 ? ["annullato", "Ordine annullato dal ristorante", o.rimborsato ? "Ci dispiace! Ti abbiamo già rimborsato: i soldi tornano dove hai pagato in 5–10 giorni. Puoi rifare l'ordine con un altro orario oppure chiamarci."
+    : "Ci dispiace! Lo chef oggi non riesce a prepararlo per quell'orario. Puoi rifarlo con un altro orario oppure chiamarci."] : testi[f];
   const passi = ["Ricevuto", "In preparazione", casa ? "In viaggio" : "Pronto"];
   return `<div class="trk${f < 0 ? " trk-no" : ""}" data-fase="${f}">
     <div class="trk-anim">${ANIM_TRK[anim]}</div>
     <p class="trk-num">Ordine n. ${esc(o.numero)} · ${casa ? "consegna" : "ritiro"} alle ${esc(o.ora)}</p>
     <h3 class="trk-tit">${esc(tit)}</h3>
     <p class="trk-sub">${esc(sub)}</p>
+    ${f >= 0 && o.pagato ? `<p class="trk-cons ok">✅ Già pagato online.</p>` : ""}
     ${f >= 0 && casa ? `<p class="trk-cons">🛵 La consegna (da € 1 a € 5) la paghi al rider quando arriva.</p>` : ""}
     ${f < 0 ? `<div class="trk-azioni trk-no-az">${o.righe ? `<button type="button" class="btn btn-gold btn-sm" data-riordina>🔁 Riordina con un altro orario</button>` : ""}<a class="btn btn-ghost btn-sm" href="tel:${esc((R.telefono || "").replace(/[^\d+]/g, ""))}">📞 Chiama il ristorante</a></div>` : ""}
     ${f >= 0 ? `<ol class="trk-steps">${passi.map((p, i) => `<li class="${i < f || f === 3 ? "done" : i === f ? "now" : ""}"><span></span>${esc(p)}</li>`).join("")}</ol>` : ""}
@@ -1214,7 +1232,7 @@ function scontrinoHTML(o, stampa) {
       ${o.creatore ? `<div class="sc-riga sc-som sc-sconto"><span></span><span class="sc-nome"><span>Codice creatore</span> <span class="notranslate">${esc(o.creatore.codice)}</span></span><span class="sc-pr">−${euro(o.creatore.meno)}</span></div>` : ""}
       ${casa ? `<div class="sc-riga sc-som"><span></span><span class="sc-nome">Consegna</span><span class="sc-pr">${o.consegna == null ? "al rider" : euro(o.consegna)}</span></div>` : ""}
       <div class="sc-totale"><span>TOTALE</span><b>€ ${euro(o.totale)}${casa && o.consegna == null ? " + consegna" : ""}</b></div>
-      <p class="sc-paga">Pagamento ${casa ? "alla consegna" : "alla cassa quando ritiri"}</p>
+      <p class="sc-paga">${o.pagato ? "✅ Pagato online" : `Pagamento ${casa ? "alla consegna" : "alla cassa quando ritiri"}`}</p>
       ${o.note ? `<p class="sc-note"><span>Note:</span> <span class="notranslate">${esc(o.note)}</span></p>` : ""}
       <div class="sc-sep"></div>
       <div class="sc-barre" aria-hidden="true">${barre}</div>
@@ -1253,8 +1271,8 @@ function aggiornaStatoOrdine() {
   if (Date.now() - statoChiesto < (o.modo === "consegna" && o.consegna == null ? 25000 : 80000)) return; statoChiesto = Date.now();
   api("/ordine/stato", { numero: o.numero, telefono: o.telefono }).then((r) => {
     if (!r || !r.ok) return;
-    const n = { ...o, stato: r.stato, ora: r.ora || o.ora, data: r.data || o.data, ...(r.consegna != null ? { consegna: r.consegna, totale: r.totale } : {}) };
-    if (n.stato !== o.stato || n.ora !== o.ora || n.data !== o.data || n.consegna !== o.consegna) {
+    const n = { ...o, stato: r.stato, ora: r.ora || o.ora, data: r.data || o.data, ...(r.consegna != null ? { consegna: r.consegna, totale: r.totale } : {}), rimborsato: !!r.rimborsato };
+    if (n.stato !== o.stato || n.rimborsato !== !!o.rimborsato || n.ora !== o.ora || n.data !== o.data || n.consegna !== o.consegna) {
       if (n.consegna != null && o.consegna == null) try { toast(`🛵 Consegna confermata: € ${euro(n.consegna)} · totale € ${euro(n.totale)}`); } catch { /* ok */ }
       store.set("yugo-ultimo-ordine", n); disegnaTracker();
       if (n.stato === "annullata_ristorante") avvisoAnnullato(n);
@@ -1330,6 +1348,7 @@ function disegnaCarrello() {
   const sub = F ? F.prezzo : subtotale(), perc = percSconto(), meno = perc ? Math.round(sub * perc) / 100 : 0;
   const menoCr = d.cr ? Math.min(d.cr.sconto || 0, Math.round((sub - meno) * 100) / 100) : 0;   // codice creatore
   const tot = Math.round((sub - meno - menoCr + costo) * 100) / 100;
+  const online = !!PAGA && d.paga !== "dopo";   // come paga: online (carta, PayPal…) oppure quando riceve l'ordine
   const giorni = giorniOrdine();
   if (!giorni.includes(d.data) || !fasceGiorno(d.data).slots.length) d.data = giorni.find((g) => fasceGiorno(g).slots.length) || "";
   const LON = ORD.lontano || null;
@@ -1338,6 +1357,7 @@ function disegnaCarrello() {
   if (!slots.includes(d.ora)) d.ora = slots[0] || "";
   const chiuso = !slots.length;
   const sottoMinimo = consegna && sub < (ORD.minimo || 0);
+  const testoInvia = online ? `Ordina e paga adesso · € ${euro(tot)}` : consegna ? `Ordina e paga alla consegna · € ${euro(tot)}` : `Ordina e paga al ritiro · € ${euro(tot)}`;
   const n = pezzi();
   const fam = F ? null : (R.formule || []).map((f) => ({ f, k: parseInt(f.quando, 10) })).find(({ f, k }) => k === n && sub > f.prezzo && !/F1/.test(f.nome));
   body.innerHTML = `<p class="cs-kicker">Il tuo ordine</p><h2 id="ord-title">${F ? `${esc(F.nome)} · € ${euro(F.prezzo)}` : `${n} ${n === 1 ? "piatto" : "piatti"}`}</h2>
@@ -1388,14 +1408,20 @@ function disegnaCarrello() {
       ${consegna ? `<div><span>Consegna</span><span>al rider (€ 1–5)</span></div>` : ""}
       <div class="cs-total"><span>Totale</span><b>€ ${euro(tot)}${consegna ? " + consegna" : ""}</b></div>
     </div>
-    <p class="hint">Paghi alla ${consegna ? "consegna" : "cassa quando ritiri"}.${sottoMinimo ? ` <b>Per la consegna l'ordine minimo è € ${euro(ORD.minimo)}.</b>` : ""}</p>
+    ${PAGA ? `<div class="field"><span class="label">Come vuoi pagare?</span>
+      <div class="tabs2" role="tablist" aria-label="Come vuoi pagare?">
+        <button role="tab" type="button" data-paga="online" aria-selected="${online}">💳 Adesso, online</button>
+        <button role="tab" type="button" data-paga="dopo" aria-selected="${!online}">💶 ${consegna ? "Alla consegna" : "Al ritiro"}</button>
+      </div></div>` : ""}
+    <p class="hint">${online ? `<span>${PAGA.paypal ? "Con carta, Apple Pay, Google Pay o PayPal" : "Con carta, Apple Pay o Google Pay"}, sulla pagina sicura di Stripe: noi non vediamo i dati della tua carta.</span>${consegna ? " <span>La consegna la paghi al rider quando arriva.</span>" : ""}${PAGA.prova ? " <b>🧪 PROVA: nessun pagamento vero.</b>" : ""}`
+      : `Paghi alla ${consegna ? "consegna" : "cassa quando ritiri"}.`}${sottoMinimo ? ` <b>Per la consegna l'ordine minimo è € ${euro(ORD.minimo)}.</b>` : ""}</p>
     ${(() => { const l = [...new Set(righe.flatMap((r) => allergeniDi(r.n)))].sort((x, y) => x - y);
       return `<p class="hint ord-all">${l.length ? `⚠️ <b>Allergeni nel tuo ordine:</b> ${allergeniNomi(l)}. ` : ""}<span>Hai un'allergia? Chiamaci prima di ordinare:</span> <a class="notranslate" href="tel:${esc((R.telefono || "").replace(/\s/g, ""))}">${esc(R.telefono || "")}</a></p>`; })()}
     <p class="hint ord-cond"><span>Inviando l'ordine accetti le condizioni di vendita.</span> <a href="termini.html" target="_blank" rel="noopener">Condizioni di vendita</a> · <a href="privacy.html" target="_blank" rel="noopener">Informativa privacy</a></p>
     <p class="error" id="o-err" hidden></p>
     <div class="cs-actions">
       ${mancano ? `<button class="btn btn-gold btn-block" type="button" disabled>Scegli ancora ${mancano} ${mancano === 1 ? "piatto" : "piatti"}</button>`
-        : `<button class="btn btn-gold btn-block" id="o-send" type="button" ${chiuso || sottoMinimo || !costoNoto ? "disabled" : ""}>Invia ordine · € ${euro(tot)}${consegna ? " + consegna" : ""}</button>`}
+        : `<button class="btn btn-gold btn-block" id="o-send" type="button" ${chiuso || sottoMinimo || !costoNoto ? "disabled" : ""}>${testoInvia}</button>`}
       ${!user ? `<p class="hint" style="text-align:center">Non serve un account: bastano nome e telefono.</p>` : ""}
       ${ORD.justEat ? `<button class="btn btn-ghost btn-block" id="o-je" type="button">Ordina su Just Eat</button>
       <p class="hint" style="text-align:center">Su Just Eat i piatti vanno aggiunti di nuovo: ti copiamo la lista da seguire.</p>` : ""}
@@ -1410,6 +1436,7 @@ function disegnaCarrello() {
     store.set("yugo-ordine-dati", { ...d, note: "", cr: null, codice: "" });
   };
   body.querySelectorAll("[data-modo-ord]").forEach((b) => b.onclick = () => { leggi(); d.modo = b.dataset.modoOrd; disegnaCarrello(); });
+  body.querySelectorAll("[data-paga]").forEach((b) => b.onclick = () => { leggi(); d.paga = b.dataset.paga; store.set("yugo-ordine-dati", { ...d, note: "", cr: null, codice: "" }); disegnaCarrello(); });
   if ($("#o-zona")) $("#o-zona").onchange = () => { leggi(); disegnaCarrello(); };
   const ridisegna = () => {   // ridisegna senza far perdere il campo in cui il cliente sta scrivendo
     const a = document.activeElement, id = a && a.id && body.contains(a) ? a.id : "", sel = id && a.selectionStart != null ? [a.selectionStart, a.selectionEnd] : null;
@@ -1513,6 +1540,12 @@ function disegnaCarrello() {
       return fail(distTroppo ? `Consegniamo fino a ${maxKm} km dal ristorante: puoi scegliere il ritiro.` : distNonEsiste ? "Questa via non c'è tra quelle dove consegniamo: controlla l'indirizzo." : distNumNo ? "Controlla il numero civico qui sopra." : distSenzaNum ? "Scrivi anche il numero civico." : distInCorso ? "Un attimo: stiamo controllando l'indirizzo." : "Scegli la tua via dall'elenco sotto il campo Indirizzo."); }
     btn.disabled = true; btn.textContent = "Invio…";
     try {
+      const sosp = store.get("yugo-pagamento", null);   // una pagina di pagamento lasciata a metà: la chiudiamo, così non può pagare due volte
+      if (sosp) {
+        const r = await api("/ordine/nonpagato", { id: sosp.id }).catch(() => ({}));
+        store.set("yugo-pagamento", null);
+        if (r.stato === "pagato") return ordineFatto(r, r.ordine);
+      }
       // se il cliente non ha scritto il paese, lo aggiungiamo noi (serve al rider e a Google Maps)
       const paeseInd = distQui ? (distQui.paese || distQui.comune || String(distQui.dove || "").split(",").slice(1).join(",").trim()) : "";
       const indirizzoPieno = consegna && paeseInd && !norm(d.indirizzo).includes(norm(paeseInd)) ? `${d.indirizzo.trim()}, ${paeseInd}` : d.indirizzo;
@@ -1522,32 +1555,75 @@ function disegnaCarrello() {
         nome: d.nome, telefono: d.telefono, ...(d.cr ? { codice: d.cr.codice } : {}),
         note: (consegna && distForzato ? (distQui.numeroNo ? "⚠️ NUMERO CIVICO NON TROVATO nello stradario: verificare con il cliente. " : "⚠️ VIA NON TROVATA nello stradario: verificare con il cliente. ") : "") + (F && F.bibite ? `Bibite: ${(d.bibita || "").trim() || "Coca-Cola"}. ` : "") + d.note,
         righe: (F ? [{ n: null, nome: F.nome, prezzo: F.prezzo, q: 1 }] : []).concat(righeCarrello().map(({ n, nome, prezzo, q }) => ({ n, nome, prezzo: F ? 0 : prezzo, q }))) };
-      const res = DEMO ? { ok: true, numero: Math.floor(Math.random() * 90) + 10 } : await api("/ordine", { idToken: user && backend ? await backend.token().catch(() => "") : "", lang: (window.YUGO_I18N && window.YUGO_I18N.lang) || "it", ...ordine });
-      carrello = {}; salvaCarrello(); aggiornaBarra(); ridisegnaQta(); d.cr = null; d.codice = "";
-      SCONTI = null; caricaSconti(true);
-      if (F) { FAM = null; store.set("yugo-family", null); disegnaFamily(); menuReset(); }
-      const traccia = { numero: res.numero, telefono: d.telefono, data: d.data || isoDate(new Date()), ora: d.ora, modo: d.modo, nome: d.nome.split(" ")[0], creato: Date.now(),
-        cosa: ordine.righe.map((r) => `${r.q}× ${r.nome}`).slice(0, 6), totale: res.totale != null ? res.totale : tot,
-        // per lo scontrino
-        righe: ordine.righe, famiglia: F ? F.nome : "", sub, consegna: consegna ? null : 0, zona: "", indirizzo: consegna ? ordine.indirizzo : "",
-        sconto: res.sconto ? { nome: nomeSconto(), perc: res.sconto.perc, meno: res.sconto.meno } : perc ? { nome: nomeSconto(), perc, meno } : null, note: ordine.note || "",
-        creatore: res.creatore && res.creatore.meno ? res.creatore : null };
-      store.set("yugo-ultimo-ordine", traccia);
-      if (pushOk() && Notification.permission === "granted") attivaNotifiche(false).catch(() => {});   // già permesse: le colleghiamo anche a questo ordine
-      body.innerHTML = `<div class="ord-ok">
-        <p class="cs-kicker">Ordine n. ${esc(res.numero)} inviato</p><h2 id="ord-title">Grazie ${esc(d.nome.split(" ")[0])}!</h2>
-        ${scontrinoHTML(traccia, true)}
-        <div class="trk-host">${trackerHTML(traccia)}</div>
-        <p class="muted">Se c'è un problema ti chiamiamo al ${esc(d.telefono)}.</p>
-        <p class="hint">Puoi seguire l'ordine anche dalla home.</p>
-        ${res.sconto ? `<p class="ord-risparmio">🎉 Sconto del ${res.sconto.perc}% applicato: hai risparmiato € ${euro(res.sconto.meno)}.</p>` : ""}
-        ${res.nuovoBuono ? `<p class="ord-risparmio">🎁 Hai raggiunto ${res.servono} ordini: al prossimo ordine dal sito hai il ${res.nuovoBuono}% di sconto!</p>` : ""}
-        <p class="hint">Per modifiche chiama il ${esc(R.telefono || "")}.</p>
-        ${bottoneNotifiche()}
-        <button class="btn btn-block" type="button" data-close>Chiudi</button></div>`;
-    } catch (ex) { fail(ex.message); btn.disabled = false; btn.textContent = `Invia ordine · € ${euro(tot)}${consegna ? " + consegna" : ""}`; }
+      const res = DEMO ? { ok: true, numero: Math.floor(Math.random() * 90) + 10 } : await api("/ordine", { idToken: user && backend ? await backend.token().catch(() => "") : "", lang: (window.YUGO_I18N && window.YUGO_I18N.lang) || "it", ...ordine, ...(online ? { paga: "online", totale: tot } : {}) });
+      if (res.online) {   // si paga sulla pagina di Stripe: il carrello resta pieno finché il pagamento non è riuscito
+        if (!/^https:\/\/checkout\.stripe\.com\//.test(res.url)) throw new Error("Il pagamento online non risponde: riprova tra poco o paga quando ricevi l'ordine.");
+        store.set("yugo-pagamento", { id: res.id, quando: Date.now() });
+        btn.textContent = "Apro la pagina di pagamento…"; location.href = res.url; return;
+      }
+      ordineFatto(res, { ...ordine, sub, creatore: res.creatore });
+    } catch (ex) { fail(ex.message); btn.disabled = false; btn.textContent = testoInvia; }
   };
 }
+/* Ordine arrivato al ristorante: svuota il carrello, salva il riepilogo e mostra il grazie */
+function ordineFatto(res, o) {
+  const F = FORMULE.find((f) => o.righe.some((r) => r.n == null && r.nome === f.nome)), consegna = o.modo === "consegna", d = ordDati;
+  carrello = {}; salvaCarrello(); aggiornaBarra(); ridisegnaQta(); d.cr = null; d.codice = "";
+  SCONTI = null; caricaSconti(true);
+  if (F) { FAM = null; store.set("yugo-family", null); disegnaFamily(); menuReset(); }
+  const primo = String(o.nome || "").trim().split(" ")[0];
+  const traccia = { numero: res.numero, telefono: o.telefono, data: o.data || isoDate(new Date()), ora: o.ora, modo: o.modo, nome: primo, creato: Date.now(),
+    cosa: o.righe.map((r) => `${r.q}× ${r.nome}`).slice(0, 6), totale: res.totale != null ? res.totale : o.sub,
+    // per lo scontrino
+    righe: o.righe, famiglia: F ? F.nome : "", sub: o.sub, consegna: consegna ? null : 0, zona: "", indirizzo: consegna ? o.indirizzo : "",
+    sconto: res.sconto ? { nome: res.sconto.tipo === "fedelta" ? "Buono fedeltà" : "Sconto primo ordine", perc: res.sconto.perc, meno: res.sconto.meno } : null, note: o.note || "",
+    creatore: res.creatore && res.creatore.meno ? res.creatore : null, pagato: res.pagato || 0 };
+  store.set("yugo-ultimo-ordine", traccia);
+  if (pushOk() && Notification.permission === "granted") attivaNotifiche(false).catch(() => {});   // già permesse: le colleghiamo anche a questo ordine
+  $("#ord-body").innerHTML = `<div class="ord-ok">
+    <p class="cs-kicker">Ordine n. ${esc(res.numero)} inviato</p><h2 id="ord-title">Grazie ${esc(primo)}!</h2>
+    ${res.pagato ? `<p class="ord-risparmio">✅ Pagamento riuscito: € ${euro(res.pagato)}</p>` : ""}${res.prova ? `<p class="hint"><b>🧪 PROVA: nessun pagamento vero.</b></p>` : ""}
+    ${scontrinoHTML(traccia, true)}
+    <div class="trk-host">${trackerHTML(traccia)}</div>
+    <p class="muted">Se c'è un problema ti chiamiamo al ${esc(o.telefono)}.</p>
+    <p class="hint">Puoi seguire l'ordine anche dalla home.</p>
+    ${res.sconto ? `<p class="ord-risparmio">🎉 Sconto del ${res.sconto.perc}% applicato: hai risparmiato € ${euro(res.sconto.meno)}.</p>` : ""}
+    ${res.nuovoBuono ? `<p class="ord-risparmio">🎁 Hai raggiunto ${res.servono} ordini: al prossimo ordine dal sito hai il ${res.nuovoBuono}% di sconto!</p>` : ""}
+    <p class="hint">Per modifiche chiama il ${esc(R.telefono || "")}.</p>
+    ${bottoneNotifiche()}
+    <button class="btn btn-block" type="button" data-close>Chiudi</button></div>`;
+  disegnaTracker();
+}
+/* Ritorno dalla pagina di pagamento. Chiediamo sempre al server se i soldi sono arrivati: l'indirizzo della pagina non basta.
+   Funziona anche se il cliente ha chiuso il telefono: la volta dopo che apre il sito trova il suo ordine. */
+let pagInCorso = false;
+async function controllaPagamento(torna) {   // torna: "pagato", "nonpagato" oppure niente (controllo silenzioso)
+  const sosp = store.get("yugo-pagamento", null);
+  const q = new URLSearchParams(location.search), id = q.get("pagato") || q.get("nonpagato") || (sosp && Date.now() - sosp.quando < 864e5 ? sosp.id : "");
+  if (q.get("pagato") || q.get("nonpagato")) { torna = q.get("pagato") ? "pagato" : "nonpagato"; history.replaceState(null, "", location.pathname + location.hash); }
+  if (!id || !SU_DOMINIO || pagInCorso) return;
+  pagInCorso = true;
+  const apri = (html) => { $("#ord-body").innerHTML = `<div class="ord-ok">${html}</div>`; $("#carrello").hidden = false; document.documentElement.classList.add("no-scroll"); };
+  const tel = `<a class="btn btn-ghost btn-block" href="tel:${esc((R.telefono || "").replace(/\s/g, ""))}">Chiama il ristorante</a>`;
+  try {
+    if (torna === "pagato") apri(`<p class="cs-kicker">Pagamento</p><h2 id="ord-title">Un attimo…</h2><p class="muted">Stiamo controllando il pagamento. Non chiudere la pagina.</p>`);
+    for (let i = 0; i < (torna === "pagato" ? 20 : 1); i++) {
+      const r = await api(torna === "nonpagato" ? "/ordine/nonpagato" : "/ordine/pagato", { id }).catch((e) => (e.status === 404 ? { stato: "scaduto" } : { stato: "incorso" }));
+      if (r.stato === "pagato") { store.set("yugo-pagamento", null); $("#carrello").hidden = false; document.documentElement.classList.add("no-scroll"); return ordineFatto(r, r.ordine); }
+      if (r.stato === "scaduto") {
+        store.set("yugo-pagamento", null);
+        if (torna) { apriCarrello(); toast("Pagamento non fatto: il tuo ordine è ancora qui."); }
+        return;
+      }
+      if (torna === "nonpagato") { apriCarrello(); return; }
+      if (torna !== "pagato") return;
+      await new Promise((ok) => setTimeout(ok, 2000));
+    }
+    apri(`<p class="cs-kicker">Pagamento</p><h2 id="ord-title">Ci vuole un po' più del solito</h2><p class="muted">Se hai pagato, l'ordine arriva da solo al ristorante entro un minuto: non rifarlo. Riapri il sito tra poco e lo trovi qui.</p>${tel}<button class="btn btn-block" type="button" data-close>Chiudi</button>`);
+  } finally { pagInCorso = false; }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && store.get("yugo-pagamento", null)) controllaPagamento(); });
+window.addEventListener("pageshow", (e) => { if (e.persisted && store.get("yugo-pagamento", null)) controllaPagamento("nonpagato"); });   // freccia indietro dalla pagina di Stripe
 function ridisegnaQta() {
   document.querySelectorAll("#menu-list .qty[data-k]").forEach((el) => {
     const p = el.closest(".dish") && el.closest(".dish").__p; if (p) el.outerHTML = qtyHTML(p);
@@ -2070,7 +2146,7 @@ function disegnaOrdini(ordini) {
       <div class="bdate"><b>${d.getDate()}</b><span>${d.toLocaleDateString(LOC(), { month: "short" })}</span></div>
       <div class="binfo"><strong>Ordine n. ${esc(o.id)}${o.ora ? ` · ore ${cambiato ? `<s class="ora-vecchia">${esc(o.oraPrima)}</s> <span class="ora-nuova">${esc(o.ora)}</span>` : esc(o.ora)}` : ""}</strong>
         ${ann ? ` <span class="tag-off">Annullato dal ristorante</span>` : ""}${cambiato ? ` <span class="tag-off">Orario cambiato dal ristorante</span>` : ""}
-        <br><span class="muted">€ ${euro(o.totale || 0)}</span>
+        <br><span class="muted">€ ${euro(o.totale || 0)}</span>${o.pagato ? ` <span class="muted">· ${o.rimborso ? "Rimborsato" : "Pagato online"}</span>` : ""}
         ${ann || vecchio ? `<div class="bactions"><button class="btn btn-ghost btn-sm" data-del-ord="${esc(o.id)}">Elimina dalla lista</button></div>` : ""}
       </div></div>`;
   }).join("");
@@ -2198,6 +2274,8 @@ async function start() {
   const initial = (location.hash || "").replace("#", "");
   if (INVITO) { go("invito", false); renderLanding(INVITO); }
   else go((VIEWS.includes(initial) || initial === "ordina") && initial !== "invito" ? initial : "home", false);
+  avvisoIndirizzo();
+  controllaPagamento().catch(() => {});
   try {
     backend = DEMO ? demoBackend() : await firebaseBackend(CFG.firebase);
   } catch (e) {
