@@ -1136,7 +1136,7 @@ function ntBase() {
 function ntScalda() {
   if (tab !== "natan" || NT.lavoro || !dati.visite) return;
   const b = ntBase();
-  for (const k of ["mac", "pc"]) if (NT[k].on && NT.caldo[k] !== b.t) { NT.caldo[k] = b.t; api("/gestore/natan/chiedi", { token: sessione.token, dove: k, corpo: { sistema: b[k], testo: "Ciao", scalda: true } }).catch(() => { NT.caldo[k] = 0; }); }
+  for (const k of ["mac", "pc"]) if (NT[k].on && NT[k].v >= 2 && NT.caldo[k] !== b.t) { NT.caldo[k] = b.t; api("/gestore/natan/chiedi", { token: sessione.token, dove: k, corpo: { sistema: b[k], testo: "Ciao", scalda: true } }).catch(() => { NT.caldo[k] = 0; }); }
 }
 
 function viewNatan() {

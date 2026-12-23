@@ -2235,7 +2235,7 @@ async function natanStato(env, body) {
     if (!d.url) return;
     try {
       const r = await fetch(d.url + "/ping", { signal: AbortSignal.timeout(6000) }), j = await r.json();
-      o.on = j.ok === true; o.vivo = o.on || j.vivo === true;
+      o.on = j.ok === true; o.vivo = o.on || j.vivo === true; o.v = num(j.v, 99);
       if (j.modello) o.modello = pulisci(j.modello, 60);
       if (j.scarica && j.scarica.modello) o.scarica = { modello: pulisci(j.scarica.modello, 60), perc: num(j.scarica.perc, 100), minuti: j.scarica.minuti == null ? null : num(j.scarica.minuti, 9999) };
     } catch { /* spento o irraggiungibile */ }
