@@ -1,5 +1,5 @@
 /* Service worker: fa aprire Yugo velocemente e anche con poca connessione */
-const CACHE = "yugo-v75";
+const CACHE = "yugo-v76";
 const FILES = ["./", "./index.html", "./style.css", "./app.js", "./anim.js", "./config.js", "./i18n.js", "./manifest.json", "./icon-192.png", "./apple-touch-icon.png", "./logo-word.webp", "./piatto.jpg"];
 
 self.addEventListener("install", (e) => {
@@ -8,16 +8,19 @@ self.addEventListener("install", (e) => {
 self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
-/* Prima prova la rete (così vedi sempre le modifiche), se manca usa la copia salvata */
+/* Prima prova la rete (così vedi sempre le modifiche), se manca usa la copia salvata.
+   Si salvano solo i file del sito: mai le risposte del server, il Gestore o gli indirizzi con dati dentro (es. ?pagato=…) */
+const FILE = /^\/([\w-]+\.(css|js|json|png|jpg|webp)|lang\/[a-z]+\.json|(index|termini|privacy)\.html)?$/;
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
+  const pagina = e.request.mode === "navigate";
+  if (!FILE.test(url.pathname)) { if (pagina) e.respondWith(fetch(e.request).catch(() => caches.match("./index.html"))); return; }
   e.respondWith(
     fetch(e.request).then((res) => {
-      const copy = res.clone();
-      caches.open(CACHE).then((c) => c.put(e.request, copy));
+      if (res.ok && !res.redirected && (!url.search || /^\?v=\d+$/.test(url.search))) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
       return res;
-    }).catch(() => caches.match(e.request).then((r) => r || caches.match("./index.html")))
+    }).catch(() => caches.match(e.request).then((r) => r || (pagina ? caches.match("./index.html") : Response.error())))
   );
 });
 
