@@ -200,7 +200,7 @@ async function api(path, body) {
 const SOLDI = { d: null, t: 0, err: "", lavora: false, sel: null, quando: 0 };   // scheda 💶 Soldi: si ricarica al massimo una volta al minuto
 let sessione = store.get("yugo-gest", null);
 let dati = { prenot: [], ordini: [], follower: [] };
-let tab = "oggi";
+let tab = ["ordini", "soldi", "coupon", "collab", "eventi", "visite", "calendario", "natan"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "oggi";   // es. /gestore#natan apre subito la scheda Natan
 
 function logout() { store.del("yugo-gest"); sessione = null; SOLDI.d = null; SOLDI.t = 0; render(); }
 
