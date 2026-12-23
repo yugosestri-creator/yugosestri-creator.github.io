@@ -151,6 +151,8 @@ const SCHEMA = [
   `DELETE FROM fedelta WHERE aggiornato < '2026-11-10T23:00:00Z'`,
   // ordini e prenotazioni senza account: per evitare abusi contiamo le richieste di ogni connessione
   `CREATE TABLE IF NOT EXISTS ospiti_log (ip TEXT NOT NULL, quando INTEGER NOT NULL)`,
+  // chi fa scherzi: numero di telefono o account che non può più ordinare né prenotare dal sito (comando /blocca nel gruppo)
+  `CREATE TABLE IF NOT EXISTS bloccati (chi TEXT PRIMARY KEY, quando TEXT NOT NULL)`,
   // ordini in attesa del pagamento online: diventano ordini veri (e arrivano su Telegram) solo quando Stripe conferma i soldi
   `CREATE TABLE IF NOT EXISTS ordini_attesa (id TEXT PRIMARY KEY, dati TEXT, cent INTEGER NOT NULL, stato TEXT NOT NULL DEFAULT 'attesa',
      sessione TEXT, pi TEXT, ordine INTEGER, risposta TEXT, lavora INTEGER, creato INTEGER NOT NULL)`,
@@ -195,6 +197,13 @@ function uguali(a, b) {
   return d === 0;
 }
 /* Freno alle richieste a raffica (contatori di Cloudflare, vedi wrangler.jsonc → ratelimits) */
+/* Con IPv6 ogni connessione ha miliardi di indirizzi e basterebbe cambiarne uno a ogni tentativo: contiamo la rete intera (i primi 4 gruppi) */
+function reteDi(ip) {
+  if (!ip.includes(":")) return ip;
+  const [a, b = ""] = ip.toLowerCase().split("::"), x = a ? a.split(":") : [], y = b ? b.split(":") : [];
+  const g = ip.includes("::") ? [...x, ...Array(Math.max(0, 8 - x.length - y.length)).fill("0"), ...y] : x;
+  return g.slice(0, 4).map((z) => z.replace(/^0+(?=.)/, "")).join(":") + "::";
+}
 async function troppe(freno, chiave) {
   try { return !!freno && !(await freno.limit({ key: chiave })).success; } catch { return false; }
 }
@@ -252,6 +261,27 @@ async function segreto(env) {
 
 class Errore extends Error { constructor(msg, status = 400) { super(msg); this.status = status; } }
 
+/* ---------------- difese contro scherzi e raffiche ---------------- */
+const RAFFICA = 20;   // richieste di ospiti in 10 minuti, tutti insieme: molte più di una serata piena
+const cifreTel = (t) => String(t || "").replace(/\D/g, "").replace(/^0039|^39(?=3\d{8,9}$)/, "");
+const segnaRichiesta = (env, chiave) => env.DB.prepare("INSERT INTO ospiti_log (ip, quando) VALUES (?, ?)").bind(chiave || "?", Date.now()).run();
+/* Quante volte la stessa persona ha già chiesto la stessa cosa: oltre il limite si ferma */
+async function limite(env, chiave, max, ore) {
+  const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM ospiti_log WHERE ip = ? AND quando > ?").bind(chiave, Date.now() - ore * 3600e3).first();
+  if (n && n.n >= max) throw new Errore("Hai già inviato diverse richieste: per altre chiama il ristorante.", 429);
+}
+/* Numeri e account che il ristorante ha bloccato con /blocca */
+async function controllaBlocco(env, u, telefono) {
+  const r = await env.DB.prepare("SELECT 1 AS si FROM bloccati WHERE chi IN (?1, ?2)").bind(u.uid, "tel:" + cifreTel(telefono)).first();
+  if (r) throw new Errore("Non possiamo accettare questa richiesta dal sito: chiama il ristorante.", 403);
+}
+/* Avviso nel gruppo quando succede qualcosa di strano: al massimo uno all'ora per tipo */
+async function allarme(env, nome, testo) {
+  const ora = Date.now();
+  const r = await env.DB.prepare("INSERT INTO chiavi (nome, valore) VALUES (?3, ?1) ON CONFLICT(nome) DO UPDATE SET valore = ?1 WHERE CAST(valore AS INTEGER) < ?2").bind(String(ora), ora - 3600e3, "allarme_" + nome).run().catch(() => null);
+  if (r && r.meta && r.meta.changes === 1) await tg(env, testo).catch(() => {});
+}
+
 /* Chi ordina o prenota: con l'account se c'è, altrimenti come ospite riconosciuto dal numero di telefono
    (così anche gli sconti "primo ordine" e la carta fedeltà funzionano senza registrarsi) */
 async function utenteOOspite(env, body, ip) {
@@ -259,14 +289,17 @@ async function utenteOOspite(env, body, ip) {
     const u = await utente(env, body.idToken);
     if (u && u.verificato) return u;
   }
-  const cifre = String(body.telefono || "").replace(/\D/g, "").replace(/^0039|^39(?=3\d{8,9}$)/, "");
+  const cifre = cifreTel(body.telefono);
   if (cifre.length < 8 || cifre.length > 13) throw new Errore("Serve un numero di telefono valido: ti chiamiamo se c'è un problema.");
   await init(env);
   const ora = Date.now();
   await env.DB.prepare("DELETE FROM ospiti_log WHERE quando < ?").bind(ora - 24 * 3600e3).run();
-  const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM ospiti_log WHERE ip = ? AND quando > ?").bind(ip || "?", ora - 6 * 3600e3).first();
+  const n = await env.DB.prepare("SELECT SUM(ip = ?1 AND quando > ?2) AS n, SUM(quando > ?3 AND ip NOT LIKE '%|%') AS tutti FROM ospiti_log").bind(ip || "?", ora - 6 * 3600e3, ora - 10 * 60e3).first();
   if (n && n.n >= 6) throw new Errore("Hai già inviato diverse richieste: per altre chiama il ristorante.", 429);
-  await env.DB.prepare("INSERT INTO ospiti_log (ip, quando) VALUES (?, ?)").bind(ip || "?", ora).run();
+  if (n && n.tutti >= RAFFICA) {   // tante richieste da tanti posti insieme: per qualche minuto passa solo chi ha un account
+    await allarme(env, "raffica", `🚨 Troppe richieste insieme dal sito (più di ${RAFFICA} in 10 minuti): potrebbero essere finte.\nPer qualche minuto può ordinare e prenotare solo chi ha un account. Controllate gli ultimi messaggi prima di preparare.\n\n🚨 网站在 10 分钟内收到超过 ${RAFFICA} 个请求，可能是假的。\n接下来几分钟只有注册用户可以下单和预订。准备之前请先核对最近的消息。`);
+    throw new Errore("In questo momento riceviamo troppe richieste: accedi con il tuo account oppure chiama il ristorante.", 429);
+  }
   return { uid: "tel:" + cifre, email: "", verificato: true, ospite: true };
 }
 
@@ -333,17 +366,35 @@ async function prenotazione(env, body, ip) {
   await init(env);
   let numero = null;
   if (annulla) {
-    if (doc) await env.DB.prepare("UPDATE prenot SET stato = 'annullata' WHERE doc = ? AND uid = ?").bind(doc, u.uid).run();
+    const r = doc ? await env.DB.prepare("SELECT * FROM prenot WHERE doc = ? AND uid = ?").bind(doc, u.uid).first() : null;
+    if (r) {
+      const x = await env.DB.prepare("UPDATE prenot SET stato = 'annullata' WHERE id = ? AND stato NOT LIKE 'annullata%'").bind(r.id).run();
+      if (!(x.meta && x.meta.changes)) return { ok: true, numero: r.id };   // era già annullata: niente secondo messaggio
+      Object.assign(b, { nome: r.nome, persone: r.persone, data: r.data, ora: r.ora, telefono: r.telefono || "", note: r.note || "" });   // al ristorante arrivano i dati veri
+    } else { await limite(env, "ann|" + u.uid, 3, 24); await segnaRichiesta(env, "ann|" + u.uid); }
   } else {
-    const [y, m, d] = b.data.split("-").map(Number);
+    const [y, m, d] = b.data.split("-").map(Number), tra = giorniDaOggi(b.data), min = minuti(b.ora);
+    if (new Date(Date.UTC(y, m - 1, d)).toISOString().slice(0, 10) !== b.data || !(tra >= 0 && tra <= (RIST.giorniPrenotabili || 92) + 1)) throw new Errore("Scegli un giorno da oggi fino a 3 mesi dopo.");
     if (chiusoIl(b.data)) throw new Errore(CHIUSI_EXTRA.includes(b.data) ? "Quel giorno siamo chiusi. Scegli un altro giorno." : "Il martedì siamo chiusi. Scegli un altro giorno.");
+    if (!(RIST.servizi || []).some((x) => min >= minuti(x.da) && min <= minuti(x.a)) || (!tra && min < minutiRoma())) throw new Errore("Orario non disponibile: scegli un altro orario.");
+    if (b.persone > (RIST.maxPersone || 12)) throw new Errore("Per gruppi così grandi chiama il ristorante.");
+    await controllaBlocco(env, u, b.telefono);
+    // stessa prenotazione mandata due volte (doppio tocco, connessione che salta): vale la prima
+    const doppia = await env.DB.prepare("SELECT id FROM prenot WHERE uid = ? AND data = ? AND ora = ? AND persone = ? AND stato = 'confermata' AND creato > ?")
+      .bind(u.uid, b.data, b.ora, b.persone, new Date(Date.now() - 10 * 60e3).toISOString()).first();
+    if (doppia) { if (doc) await env.DB.prepare("UPDATE prenot SET doc = ? WHERE id = ?").bind(doc, doppia.id).run(); return { ok: true, numero: doppia.id }; }
+    await limite(env, "pren|" + u.uid, 6, 12); await segnaRichiesta(env, "pren|" + u.uid);
+    if (u.ospite) await segnaRichiesta(env, ip);
     const ins = await env.DB.prepare("INSERT INTO prenot (doc, uid, email, nome, telefono, data, ora, persone, creato, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .bind(doc || null, u.uid, u.email, b.nome, b.telefono, b.data, b.ora, b.persone, adessoISO(), b.note).run();
     numero = ins.meta && ins.meta.last_row_id;
   }
   let testo = testoPrenotazione(b, u.email, annulla ? "annullata" : "nuova");
   if (numero) testo += `\n\n🔁 Per annullarla / 取消：/annulla P${numero}`;
-  if (!(await tg(env, testo))) throw new Errore("Telegram non ha accettato il messaggio", 502);
+  if (!(await tg(env, testo))) {
+    if (numero) await env.DB.prepare("DELETE FROM prenot WHERE id = ?").bind(numero).run();   // se il cliente riprova deve partire di nuovo, non sembrare un doppione
+    throw new Errore("Telegram non ha accettato il messaggio", 502);
+  }
   return { ok: true, numero };
 }
 
@@ -642,6 +693,7 @@ async function controllaOrdine(env, body, ip) {
   const lontano = consegna && o.km != null && Number(o.km) > LONTANO_KM;
   if (lontano && LONTANO_NO_ORE.some(([a, b]) => minuti(o.ora) >= minuti(a) && minuti(o.ora) < minuti(b)))
     throw new Errore(`Sei a più di ${LONTANO_KM} km: dalle 19:00 alle 21:00 non consegniamo così lontano. Scegli un orario dopo le 21:00 o chiamaci prima delle 19:00.`);
+  await controllaBlocco(env, u, o.telefono);
   const recenti = await env.DB.prepare("SELECT COUNT(*) AS n FROM ordini WHERE uid = ? AND creato > ?")
     .bind(u.uid, new Date(Date.now() - 12 * 3600e3).toISOString()).first();
   if (recenti && recenti.n >= 5) throw new Errore("Hai già inviato diversi ordini oggi: per altri chiama il ristorante", 429);
@@ -656,6 +708,7 @@ async function controllaOrdine(env, body, ip) {
   const cr = body.codice ? await collabValido(env, body.codice, data) : null;
   const menoCr = cr ? Math.min(cr.sconto || 0, Math.round((sub - meno) * 100) / 100) : 0;
   const tot = Math.round((sub - meno - menoCr) * 100) / 100;
+  if (u.ospite) await segnaRichiesta(env, ip);   // si contano solo le richieste giuste: chi sbaglia un campo non resta bloccato
   return { u: { uid: u.uid, email: u.email || "" }, o, righe, consegna, data, sub, sconto, meno, menoCr, tot, lontano, lang: pulisci(body.lang, 5) || "it",
     cr: cr ? { id: cr.id, codice: cr.codice, perc: cr.perc, conta: cr.conta } : null };
 }
@@ -1165,6 +1218,19 @@ async function comando(env, msg) {
     catch (e) { return rispondi("⚠️ " + e.message); }
   }
 
+  /* Chi fa scherzi: /blocca O34, /blocca P12 oppure /blocca 3331234567 */
+  if (cmd === "/blocca" || cmd === "/sblocca") {
+    const m = String(arg || "").toUpperCase().match(/^([PO])(\d+)$/), via = cmd === "/sblocca";
+    const r = m ? await env.DB.prepare(m[1] === "O" ? "SELECT uid, telefono, nome FROM ordini WHERE id = ?" : "SELECT uid, telefono, nome FROM prenot WHERE id = ?").bind(+m[2]).first() : null;
+    const tel = cifreTel(m ? r && r.telefono : String(msg.text || "").trim().split(/\s+/).slice(1).join(""));
+    if (m ? !r : tel.length < 8) return rispondi(`Scrivi per esempio ${cmd} O34 (ordine), ${cmd} P12 (prenotazione) o ${cmd} 3331234567\n例如 ${cmd} O34（订单）、${cmd} P12（预订）或 ${cmd} 3331234567`);
+    const chi = [...new Set([r && r.uid, tel && "tel:" + tel].filter(Boolean))];
+    for (const c of chi) await env.DB.prepare(via ? "DELETE FROM bloccati WHERE chi = ?1" : "INSERT INTO bloccati (chi, quando) VALUES (?1, ?2) ON CONFLICT(chi) DO NOTHING").bind(...(via ? [c] : [c, adessoISO()])).run();
+    const nome = [r && r.nome, tel].filter(Boolean).join(" · ");
+    return rispondi(via ? `✅ ${nome}: può di nuovo ordinare e prenotare dal sito.\n✅ ${nome}：已解除，可以重新下单和预订。`
+      : `🚫 ${nome}: non può più ordinare né prenotare dal sito. Per togliere il blocco: /sblocca ${m ? arg : tel}\n🚫 ${nome}：已拉黑，不能再从网站下单或预订。解除：/sblocca ${m ? arg : tel}`);
+  }
+
   if (cmd === "/ok" || cmd === "/no") {
     const id = parseInt(arg, 10);
     if (!id) return rispondi(`Scrivi il numero, per esempio ${cmd} 57\n请写编号，例如 ${cmd} 57`);
@@ -1231,6 +1297,8 @@ async function comando(env, msg) {
       "/coupon 234543 – controlla coupon / 查询优惠券",
       "/annulla P12 – annulla prenotazione / 取消预订",
       "/annulla O34 – annulla ordine / 取消订单",
+      "/blocca O34 – blocca chi fa scherzi / 拉黑捣乱的人",
+      "/sblocca O34 – togli il blocco / 解除拉黑",
       "/classifica – top 10 / 排行榜"
     ].join("\n"));
   }
@@ -1253,6 +1321,8 @@ async function setup(env, url) {
       { command: "usato", description: "Segna coupon usato – /usato 234543" },
       { command: "coupon", description: "Controlla coupon – /coupon 234543" },
       { command: "annulla", description: "Annulla prenotazione o ordine – /annulla P12 · /annulla O34" },
+      { command: "blocca", description: "Blocca chi fa scherzi – /blocca O34 · /blocca 3331234567" },
+      { command: "sblocca", description: "Togli il blocco – /sblocca O34 · /sblocca 3331234567" },
       { command: "classifica", description: "Top 10 clienti" }
     ] })
   })).json();
@@ -1415,7 +1485,10 @@ async function gestSbagliato(env, ip, bl) {
   const ora = Date.now(), vale = bl && ora - (bl.ultimo || 0) < 24 * 3600e3, n = ((vale && bl.n) || 0) + 1;
   await env.DB.prepare("INSERT INTO gestore_tent (ip, n, blocco, ultimo) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(ip) DO UPDATE SET n = ?2, blocco = ?3, ultimo = ?4")
     .bind(ip, n, n >= GEST_TENT_MAX ? ora + GEST_BLOCCO : 0, ora).run();
+  if (n >= GEST_TENT_MAX) await allarmeGestore(env);
 }
+/* Qualcuno insiste con password o codice sbagliati: lo diciamo nel gruppo */
+const allarmeGestore = (env) => allarme(env, "gestore", `🚨 Qualcuno ha sbagliato ${GEST_TENT_MAX} volte la password o il codice del Gestore: bloccato per 10 minuti.\nSe non siete stati voi, ditelo subito a Kevin.\n\n🚨 有人连续 ${GEST_TENT_MAX} 次输错管理页面的密码或验证码，已锁定 10 分钟。\n如果不是你们，请马上告诉 Kevin。`);
 const gestImpronta = (token) => sha("gestore|" + token); // nel database resta solo l'impronta: chi lo leggesse non potrebbe entrare
 async function gestLogin(env, body, ip) {
   if (!env.ADMIN_PASSWORD) throw new Errore("Password gestore non impostata su Cloudflare. Aggiungi il segreto ADMIN_PASSWORD.", 503);
@@ -1839,7 +1912,7 @@ async function natanDove(env, dove, fresco) {
   const v = r ? JSON.parse(r.valore) : {};
   return { url: TUNNEL_OK.test(v.url || "") ? v.url : "", cod: String(env.NATAN_PC_KEY || ""), modello: v.modello || "" };
 }
-/* Diagnosi pubblica (solo sì/no e codici di errore, nessun indirizzo né codice): per capire perché il Mac risulta spento */
+/* Diagnosi per chi è nel Gestore (solo sì/no e codici di errore, nessun indirizzo né codice): per capire perché il Mac risulta spento */
 async function natanDiagnosi() {
   const out = {};
   try {
@@ -1908,7 +1981,8 @@ const SICUREZZA = {
   "X-Frame-Options": "SAMEORIGIN",
   "Referrer-Policy": "strict-origin-when-cross-origin",
   "Permissions-Policy": "camera=(), microphone=(), geolocation=(), usb=(), browsing-topics=()",
-  "Cross-Origin-Opener-Policy": "same-origin-allow-popups"
+  "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
+  "Cross-Origin-Resource-Policy": "same-origin"
 };
 const GOOGLE = "https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://www.gstatic.com";
 const csp = (nonce) => ["default-src 'self'", `script-src 'self' https://www.gstatic.com${nonce ? ` 'nonce-${nonce}'` : ""}`,
@@ -1917,6 +1991,34 @@ const csp = (nonce) => ["default-src 'self'", `script-src 'self' https://www.gst
   "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'self'", "upgrade-insecure-requests"].join("; ");
 const CON_SCRIPT = ["/gestore.html", "/collabora.html", "/avvia.html", "/404.html"];   // pagine con il programma scritto dentro: serve un lasciapassare nuovo ogni volta
 const RISERVATE = ["/gestore.html", "/collabora.html", "/avvia.html"];
+/* Programmi di Firebase (account dei clienti) e carattere del sito: li dà il nostro server, non altri siti. Li scarica una volta,
+   controlla che siano identici a quelli verificati (impronta SHA-256) e li tiene pronti. Così il browser esegue solo programmi di
+   yugosestri.com e i telefoni dei clienti non parlano con Google per caricarli. Se l'impronta non torna, il file non si usa.
+   Per cambiare versione: aggiorna FB qui e FIREBASE_VERSION in app.js, e le impronte (npm pack firebase@versione → sha256sum) */
+const FB = "10.12.2", CDN = "https://cdn.jsdelivr.net/npm/";
+const LIBRERIE = {
+  "/carattere.woff2": [CDN + "@fontsource-variable/inter@5.2.5/files/inter-latin-wght-normal.woff2", "f052ee44c3728dfd23aba8a4567150bc314d23903026fbb6ad089422c2df56af"],
+  [`/lib/${FB}/firebase-app.js`]: [`${CDN}firebase@${FB}/firebase-app.js`, "08b83f02859328aabb9acea9370d600ffe739d9e2c251b6668b6f6ff56a2e1d1"],
+  [`/lib/${FB}/firebase-auth.js`]: [`${CDN}firebase@${FB}/firebase-auth.js`, "9b2ebba6ffced4657e12300f4187d53c8fc1762e98188e5e2005407a86e926b6"],
+  [`/lib/${FB}/firebase-firestore.js`]: [`${CDN}firebase@${FB}/firebase-firestore.js`, "aecb2b5b722d1a45426326cd144bc025d5bea8c48f3a53eca3914ad587361bd4"]
+};
+async function libreria(url) {
+  const [da, impronta] = LIBRERIE[url.pathname], js = url.pathname.endsWith(".js"), chiave = new Request(url.origin + url.pathname);
+  const gia = await caches.default.match(chiave).catch(() => null);
+  if (gia) return gia;
+  for (const u of js ? [da, `https://www.gstatic.com/firebasejs/${FB}/${da.split("/").pop()}`] : [da]) {
+    const f = await fetch(u).catch(() => null), b = f && f.ok ? await f.arrayBuffer() : null;
+    if (!b) continue;
+    const sha = [...new Uint8Array(await crypto.subtle.digest("SHA-256", b))].map((x) => x.toString(16).padStart(2, "0")).join("");
+    if (sha !== impronta) { console.error("libreria diversa da quella controllata", u); continue; }
+    // i tre programmi si chiamano tra loro: devono cercarsi qui, non da Google
+    const corpo = js ? new TextDecoder().decode(b).replace(`from"https://www.gstatic.com/firebasejs/${FB}/firebase-app.js"`, `from"/lib/${FB}/firebase-app.js"`).replace(/\n\/\/# sourceMappingURL=.*\s*$/, "\n") : b;
+    const r = new Response(corpo, { headers: { ...SICUREZZA, "Content-Type": js ? "text/javascript; charset=utf-8" : "font/woff2", "Cache-Control": "public, max-age=31536000, immutable" } });
+    await caches.default.put(chiave, r.clone()).catch(() => {});
+    return r;
+  }
+  return new Response(null, { status: 502, headers: { ...SICUREZZA, "Cache-Control": "no-store" } });
+}
 async function pagina(request, env, url) {
   if (url.hostname === "www." + DOMINIO) return Response.redirect("https://" + DOMINIO + url.pathname + url.search, 301);
   const invito = url.pathname.match(/^\/invito\/([A-Za-z0-9]{2,20})\/?$/i);
@@ -1943,7 +2045,7 @@ async function pagina(request, env, url) {
 
 /* ---------------- router ---------------- */
 // richieste delicate: al massimo 12 al minuto per ogni connessione
-const DELICATE = /^\/($|prenotazione$|ordine($|\/)|otp\/|gestore\/(login|nuovo-codice)$|collab\/|promo\/(follow|social|iscrivi)$|segui$|recensione$|setup$|push\/)/;
+const DELICATE = /^\/($|prenotazione$|ordine($|\/)|otp\/|gestore\/(login|nuovo-codice)$|collab\/|promo\/(follow|social|iscrivi)$|segui$|recensione$|setup$|push\/|natan-(pc|grande)$)/;
 export default {
   async fetch(request, env) {
     if (env.TELEGRAM_TOKEN) env = { ...env, TELEGRAM_TOKEN: String(env.TELEGRAM_TOKEN).replace(/\s+/g, "") };
@@ -1958,6 +2060,8 @@ export default {
     };
     const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { ...SICUREZZA, ...cors, "Cache-Control": "no-store", "Content-Type": "application/json; charset=utf-8" } });
     if (request.method === "OPTIONS") return new Response(null, { headers: cors });
+    // L'indirizzo tecnico (workers.dev) serve solo a Telegram, ai PC di Natan e al vecchio sito: Gestore e collaboratori si aprono solo da yugosestri.com, dietro alle protezioni di Cloudflare
+    if (!sito && /^\/(gestore|collab|setup|diagnosi)/.test(url.pathname)) return json({ errore: "Apri yugosestri.com" }, 404);
     try {
       if (url.pathname === "/telegram") {
         if (!uguali(request.headers.get("X-Telegram-Bot-Api-Secret-Token"), await segreto(env))) return new Response("no", { status: 403 });
@@ -1966,7 +2070,7 @@ export default {
         if (upd.message && upd.message.text && upd.message.text.startsWith("/")) await comando(env, upd.message);
         return new Response("ok");
       }
-      const ip = request.headers.get("CF-Connecting-IP") || "";
+      const ip = reteDi(request.headers.get("CF-Connecting-IP") || "");
       if (request.method === "GET" || request.method === "HEAD") {
         if (await troppe(env.FRENO, "g|" + ip)) return json({ errore: "Troppe richieste: aspetta un minuto e riprova." }, 429);
         if (url.pathname === "/diagnosi") return json(await diagnosi(env));
@@ -1974,9 +2078,9 @@ export default {
         if (url.pathname === "/eventi") return json(await eventiPubblici(env));
         if (url.pathname === "/pagamenti/stato") return json({ ok: true, attivo: pagamentiAttivi(env), prova: pagamentiProva(env), metodi: pagamentiAttivi(env) ? await metodiAttivi(env) : [] });
         if (url.pathname === "/natan-pc") return json(await natanPc(env, request, "natan_pc"));
-        if (url.pathname === "/natan-diagnosi") return json(await natanDiagnosi());
         if (url.pathname === "/natan-grande") return json(await natanPc(env, request, "natan_grande"));
         if (url.pathname === "/push/chiave") return json({ ok: true, chiave: (await vapid(env)).pub });
+        if (LIBRERIE[url.pathname]) return await libreria(url);
         if (sito && env.ASSETS) return await pagina(request, env, url);
         return json({ ok: true, servizio: "Yugo – bot e promo" });
       }
@@ -2023,6 +2127,7 @@ export default {
       if (url.pathname === "/gestore/natan/stato") return json(await natanStato(env, body));
       if (url.pathname === "/gestore/natan/chiedi") return json(await natanChiedi(env, body));
       if (url.pathname === "/gestore/natan/job") return json(await natanJob(env, body));
+      if (url.pathname === "/gestore/natan/diagnosi") { await gestVerifica(env, body); return json(await natanDiagnosi()); }
       if (url.pathname === "/gestore/nuovo-codice" || url.pathname === "/setup") { // servono solo a chi conosce la password del Gestore
         if (!env.ADMIN_PASSWORD) throw new Errore("Password gestore non impostata su Cloudflare.", 503);
         const bl = await gestBloccato(env, ip);
