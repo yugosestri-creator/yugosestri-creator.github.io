@@ -55,8 +55,8 @@ window.YUGO_CONFIG = {
       "Special e dim sum non sono da asporto",
       "Carpaccio e sashimi: niente con F1 · 1 con F2 · 2 con F3 · 3 con F4",
       "Piatti 155 e 156: una sola volta",
-      "Consegna 12:00–14:30 e 19:00–22:00 · ordine minimo € 20",
-      "Costo consegna: Sestri Levante € 1 · Riva Trigoso € 2,50 · Casarza Ligure € 3,50 · Moneglia € 5",
+      "Consegna 12:30–15:00 e 19:30–22:45 · ordine minimo € 20",
+      "Costo consegna: € 1 fino a 2,5 km · € 2,50 fino a 4 km · € 3,50 fino a 8 km · € 5 fino a 12,5 km",
       "Ordini: fino a 5 giorni in anticipo · Prenotazioni: fino a 3 mesi in anticipo"
     ],
 
