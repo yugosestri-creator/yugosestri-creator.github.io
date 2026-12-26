@@ -422,6 +422,7 @@ const FASCE_CONSEGNA = [["12:30", "15:00"], ["19:30", "22:45"]]; // ora italiana
 const MINIMO = 20;
 const CONSEGNA_SOSPESA = false; // metti true per sospendere le consegne a domicilio
 const CONSEGNA_SOSPESA_GIORNI = (RIST.ordini && RIST.ordini.consegnaSospesaGiorni) || []; // giorni singoli senza consegne: si scrivono solo in config.js
+const CONSEGNA_SOLO_PRANZO = (RIST.ordini && RIST.ordini.consegnaSoloPranzo) || []; // giorni con le consegne solo a pranzo (la sera ritiro e tavoli): solo in config.js
 const GIORNI_AVANTI = 5; // ordini da oggi fino a 5 giorni dopo
 /* Promo di novembre: buono di benvenuto 20% a chi si registra (una volta, SOLO al ristorante),
    10% sul primo ordine da casa, consegna o ritiro (una volta). Il 10% social si mostra alla cassa. */
@@ -771,6 +772,7 @@ async function controllaOrdine(env, body, ip) {
   const diff = giorniDaOggi(data);
   if (!(diff >= 0 && diff <= GIORNI_AVANTI)) throw new Errore(`Si può ordinare da oggi fino a ${GIORNI_AVANTI} giorni dopo.`);
   if (consegna && CONSEGNA_SOSPESA_GIORNI.includes(data)) throw new Errore("Quel giorno non facciamo consegne a domicilio: puoi ordinare da asporto e ritirare da noi.");
+  if (consegna && CONSEGNA_SOLO_PRANZO.includes(data) && minuti(o.ora) >= minuti("17:00")) throw new Errore("Quel giorno la sera non consegniamo: scegli la consegna a pranzo oppure il ritiro.");
   if (chiusoIl(data)) throw new Errore(diff ? "Quel giorno siamo chiusi: scegli un altro giorno." : "Oggi siamo chiusi: gli ordini riaprono domani.");
   const ora = minutiRoma();
   const dentro = consegna

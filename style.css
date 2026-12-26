@@ -654,6 +654,7 @@ body.has-cart .menu-list { padding-bottom: 80px; }
 .avviso-rosso .ar-ico { font-size: 28px; flex: 0 0 auto; }
 .avviso-rosso b { display: block; font-size: 16px; line-height: 1.3; }
 .avviso-rosso span { display: block; margin-top: 3px; font-size: 14px; line-height: 1.45; opacity: .95; }
+.avviso-rosso span + b { margin-top: 10px; }
 .avviso-pop { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; padding: 20px; background: rgba(60, 0, 10, .55); backdrop-filter: blur(4px); animation: apIn .25s ease; }
 .avviso-pop .ap-card { width: min(420px, 100%); padding: 26px 22px 20px; border-radius: 22px; text-align: center; color: #fff; background: radial-gradient(120% 90% at 50% 0%, #E8384F 0%, #B3152E 60%, #8E0F24 100%); box-shadow: 0 24px 60px rgba(0, 0, 0, .45); }
 .avviso-pop .ap-ico { display: block; font-size: 44px; margin-bottom: 6px; }

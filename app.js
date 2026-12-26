@@ -766,6 +766,9 @@ const ORD = R.ordini || null;
 /* Consegne a domicilio sospese (config.js → ordini.consegnaSospesa): resta solo l'asporto */
 if (ORD && (ORD.consegnaSospesaGiorni || []).includes(new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Rome" }))) ORD.consegnaSospesa = true;   // solo oggi niente consegne
 const SOSPESA = !!(ORD && ORD.consegnaSospesa);
+/* Giorni con le consegne solo a pranzo (config.js → ordini.consegnaSoloPranzo) e orari di consegna di quel giorno */
+const soloPranzo = (iso) => !!ORD && (ORD.consegnaSoloPranzo || []).includes(iso);
+const fasceConsegna = (iso) => { const f = ORD.fasceConsegna || ORD.fasce || []; return soloPranzo(iso) ? f.filter(([a]) => a < "17:00") : f; };
 /* orario del giorno (con le eccezioni) */
 function orarioDi(iso) {
   const dow = (parseISO(iso).getDay() + 6) % 7, o = R.orari || [];
@@ -773,12 +776,13 @@ function orarioDi(iso) {
   const ore = (o[dow] || {}).ore || "";
   return /chius/i.test(ore) ? ((o.find((x) => !/chius/i.test(x.ore)) || {}).ore || ore) : ore;
 }
-/* avviso rosso (es. cambio del giorno di chiusura): riquadro in home */
+/* avvisi rossi (es. cambio del giorno di chiusura): riquadro in home */
+const avvisiVivi = () => { const g = isoDate(new Date()); return [].concat(R.avvisoRosso || []).filter((a) => a && g <= a.fino && (!a.dal || g >= a.dal)); };
 function avvisoRosso() {
-  const a = R.avvisoRosso, vivo = a && isoDate(new Date()) <= a.fino;
+  const l = avvisiVivi();
   let box = $("#avviso-rosso");
-  if (!vivo) { if (box) box.remove(); return; }
-  const html = `<span class="ar-ico" aria-hidden="true">📢</span><div><b>${esc(a.titolo)}</b><span>${esc(a.testo)}</span></div>`;
+  if (!l.length) { if (box) box.remove(); return; }
+  const html = `<span class="ar-ico" aria-hidden="true">📢</span><div>${l.map((a) => `<b>${esc(a.titolo)}</b><span>${esc(a.testo)}</span>`).join("")}</div>`;
   if (!box) { box = document.createElement("div"); box.id = "avviso-rosso"; box.className = "avviso-rosso"; box.setAttribute("role", "alert"); $(".scelte").insertAdjacentElement("afterend", box); }
   box.innerHTML = html;
 }
@@ -904,7 +908,7 @@ function fasceGiorno(data) {
   const now = new Date(), oggi = data === isoDate(now), m = now.getHours() * 60 + now.getMinutes(), anticipo = ORD.anticipo || 40;
   const slots = [];
   const domicilio = ordDati.modo === "consegna";
-  const fasce = domicilio ? (ORD.fasceConsegna || ORD.fasce || []) : (ORD.fasce || []);
+  const fasce = domicilio ? fasceConsegna(data) : (ORD.fasce || []);
   for (const [da, a] of fasce) {
     const s = toMin(da), e = toMin(a);
     if (!domicilio && oggi && m > e) continue;
@@ -1150,7 +1154,7 @@ function faseOrdine(o) {
 }
 /* La scena del viaggio (ristorante → motorino → casa) sta in viaggio.js e si scarica solo se c'è un ordine */
 function montaViaggi(dove, tutto) {
-  dove.querySelectorAll("[data-viaggio]").forEach((h) => import("./viaggio.js?v=89").then((m) => { if (h.isConnected && !h.firstChild) m.viaggio(h, Number(h.dataset.viaggio), tutto, h.dataset.modo); }).catch(() => {}));
+  dove.querySelectorAll("[data-viaggio]").forEach((h) => import("./viaggio.js?v=90").then((m) => { if (h.isConnected && !h.firstChild) m.viaggio(h, Number(h.dataset.viaggio), tutto, h.dataset.modo); }).catch(() => {}));
 }
 /* Riscrive un pezzo di pagina solo se è cambiato davvero: così le animazioni non ripartono ogni minuto */
 function scrivi(el, html, tutto) { if (el.__h === html) return; el.__h = html; el.innerHTML = html; montaViaggi(el, tutto); }
@@ -1364,6 +1368,8 @@ function disegnaCarrello() {
       : `<p class="hint">Ritiri da noi in ${esc(R.indirizzo || "")}.</p>`}
     ${giorni.length > 1 ? `<div class="field"><span class="label">Giorno</span><div class="pick-row" id="o-giorni">${giorni.filter((g) => fasceGiorno(g).slots.length).map((g) => `<button type="button" class="pick" data-g="${g}" aria-pressed="${g === d.data}">${esc(chipGiorno(g))}</button>`).join("")}</div></div>` : ""}
     <div class="field"><span class="label">${consegna ? "A che ora lo vuoi" : "A che ora passi"}</span>
+      ${consegna && soloPranzo(isoDate(new Date())) ? `<p class="notice">Stasera non consegniamo: puoi passare a ritirare.</p>`
+        : consegna && soloPranzo(d.data) ? `<p class="notice">Quel giorno la sera non consegniamo: scegli la consegna a pranzo oppure passa a ritirare.</p>` : ""}
       ${chiusoOggi ? `<p class="notice">Oggi siamo chiusi: gli ordini riaprono domani.</p>`
         : soloPunta ? `<p class="notice">Per questa distanza oggi non ci sono più orari fuori dalle ore di punta: scegli un altro giorno o il ritiro.</p>`
         : punta && !chiuso ? `<p class="notice">Sei a più di ${String(LON.oltreKm).replace(".", ",")} km: dalle ${LON.noOre.map(([a, b]) => a + " alle " + b).join(" e dalle ")} non consegniamo così lontano, è l'ora più piena. Scegli un orario fuori da questa fascia, oppure chiamaci al <a href="tel:${esc((R.telefono || "").replace(/\s/g, ""))}">${esc(R.telefono || "")}</a> prima delle 19:00.</p>${`<div id="o-ore">${[["Pranzo", slots.filter((t) => t < "17:00")], ["Cena", slots.filter((t) => t >= "17:00")]].filter(([, l]) => l.length).map(([n, l]) => `<p class="pick-gr">${n}</p><div class="pick-grid">${l.map((t) => `<button type="button" class="pick" data-t="${t}" aria-pressed="${t === d.ora}">${t}</button>`).join("")}</div>`).join("")}</div>`}`
@@ -2461,6 +2467,7 @@ function natanRisposta(k) {
       const r = [];
       r.push(ORD.consegnaSospesa ? "In questo momento le consegne sono sospese: puoi ordinare e passare a ritirare." : `Costo della consegna, in base alla distanza in auto dal ristorante:<br>${(ORD.zone || []).map((z) => esc(nomeZona(z))).join("<br>")}${(ORD.zone || []).some((z) => z.noOre) ? `<br>${esc(`Oltre 8 km consegniamo solo fuori dalle ore di punta: non dalle 12:30 alle 14:00 e non dalle 19:30 alle 21:30.`)}` : ""}${ORD.maxKm ? `<br>${esc(`Consegniamo fino a ${String(ORD.maxKm).replace(".", ",")} km dal ristorante.`)}` : ""}<br>Il costo esatto della consegna te lo confermiamo noi subito dopo l'ordine.`);
       r.push(`Orari:<br>${(ORD.fasce || []).map((f) => f.join("–")).join(" · ")}`);
+      avvisiVivi().filter((a) => /consegn/i.test(a.testo)).forEach((a) => r.push(esc(a.testo)));
       r.push(`Ordine minimo per la consegna € ${euro(ORD.minimo)}`);
       r.push("Si paga alla consegna o al ritiro. Non serve un account: bastano nome e telefono.");
       return { t: lista(r), b: [["vai-ordina", "Ordina adesso"], ["family", "Menu Family F1–F4"], ...altre] };

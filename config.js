@@ -79,8 +79,11 @@ window.YUGO_CONFIG = {
     // Eccezioni di una sola volta (aaaa-mm-gg). Cambiale anche in telegram-worker.js (APERTI_EXTRA / CHIUSI_EXTRA).
     apertiExtra: ["2026-12-08", "2026-12-22", "2026-12-29"],   // martedì 8, 22 e 29 dicembre aperti
     chiusiExtra: ["2026-12-09", "2026-12-28"],   // mercoledì 9 e lunedì 28 dicembre chiusi
-    // Avviso rosso in home (e finestra all'apertura) fino a questo giorno compreso
-    avvisoRosso: { fino: "2026-12-28", titolo: "Orari delle feste", testo: "Lunedì 28 dicembre siamo CHIUSI. Martedì 29 dicembre siamo APERTI." },
+    // Avvisi rossi in home: ognuno si vede fino a "fino" compreso (con "dal" parte da quel giorno). Uno solo: { … }, più di uno: [ { … }, { … } ]
+    avvisoRosso: [
+      { fino: "2026-12-28", titolo: "Orari delle feste", testo: "Lunedì 28 dicembre siamo CHIUSI. Martedì 29 dicembre siamo APERTI." },
+      { fino: "2027-01-01", titolo: "Capodanno", testo: "Giovedì 31 dicembre e venerdì 1 gennaio siamo APERTI. La sera niente consegne: solo ritiro e tavoli." }
+    ],
     temaFeste: true,   // solo nella Home: dall'8 al 26 dicembre lucine e qualche fiocco, dal 27 dicembre al 6 gennaio lucine e fuochi. false = sempre normale
     maxPersone: 12,
     giorniPrenotabili: 92,   // si prenota da oggi fino a 3 mesi dopo
@@ -98,6 +101,8 @@ window.YUGO_CONFIG = {
       consegnaSospesa: false,
       // Giorni singoli senza consegne (solo ritiro). Mettere la stessa data anche in telegram-worker.js → CONSEGNA_SOSPESA_GIORNI
       consegnaSospesaGiorni: ["2026-12-17"],
+      // Giorni con le consegne SOLO a pranzo: la sera restano ritiro e tavoli (lo legge anche il server)
+      consegnaSoloPranzo: ["2026-12-31", "2027-01-01"],
       fasceConsegna: [["12:30", "15:00"], ["19:30", "22:45"]], // orari di consegna a domicilio
       // Avviso "consegne di nuovo attive" (con l'omino che smonta il cantiere) visibile fino a questo giorno compreso
       consegnaRiapertaFino: "2026-11-09",
