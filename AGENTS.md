@@ -26,7 +26,7 @@ Dominio `yugosestri.com`: comprato il 23/12/2026 su Cloudflare (account yugosest
 - I file della cartella (tranne quelli in `.assetsignore`) li serve Cloudflare da solo; `_headers` aggiunge le intestazioni di base.
 - Le pagine `.html` e `/` passano prima dal worker (`run_worker_first` in `wrangler.jsonc` → funzione `pagina`), che aggiunge la CSP e le altre protezioni. `gestore.html`, `collabora.html`, `avvia.html` e `404.html` hanno il programma scritto dentro: ricevono un *nonce* nuovo ogni volta.
 - **Se il sito deve parlare con un servizio nuovo** (script, font, immagini, API), bisogna aggiungerlo nella funzione `csp`, altrimenti il browser lo blocca.
-- Indirizzi corti per locandine e QR: `/casa` e `/ordina` → Ordina, `/prenota`, `/menu`, `/pranzo` → PDF, `/gestore`, `/termini`.
+- Indirizzi corti per locandine e QR: `/casa` e `/ordina` → Ordina, `/prenota`, `/menu`, `/pranzo` → PDF, `/gestore`, `/termini`, `/qui` → Home (locandine per hotel e locali; `/qui/7` = locandina numero 7, `/qui/vetrina` = quella nella vetrina del ristorante), `/voto` → apre subito il voto al sito, `/google` → recensione su Google Maps (`googleRecensioni` in `config.js`). **Sono stampati: non toglierli e non rinominarli.** Le scansioni e gli ordini o i tavoli che portano si contano nella tabella `locandine` (funzioni `contaLocandina`, `locandinaSegna`, `locandinaTogli`, `statLocandine`) e si vedono nel Gestore → Visite.
 - Il server accetta richieste solo dai siti in `ORIGINI`.
 
 ### Segreti (MAI scriverli nel codice, nei commit o in chat)

@@ -23,6 +23,8 @@ window.YUGO_CONFIG = {
 
     // Social: si aprono nell'app se è installata sul telefono
     social: { tiktok: "yugo.sestri", instagram: "yugosushisestri", facebook: "yugosushisestri" },
+    // Dove si scrive la recensione su Google Maps: ci porta yugosestri.com/google (QR delle locandine)
+    googleRecensioni: "https://search.google.com/local/writereview?placeid=ChIJg4oMDXOX1BIROSpWw_4b9eM",
 
     // Promozioni: compaiono solo tra "dal" e "al" (anno-mese-giorno). Togli "al" per una promo senza scadenza.
     // Esempio: { etichetta: "Weekend", titolo: "...", descrizione: "...", quando: "...", dal: "2026-11-01", al: "2026-11-30" }

@@ -166,7 +166,7 @@ async function notifyTelegram(b, tipo = "nuova") {
       const r = await fetch(WORKER + "/prenotazione", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken, tipo, id: b.id, nome: b.nome, persone: b.persone, data: b.data, ora: b.ora, telefono: b.telefono, note: b.note })
+        body: JSON.stringify({ ...(DA ? { da: DA } : {}), idToken, tipo, id: b.id, nome: b.nome, persone: b.persone, data: b.data, ora: b.ora, telefono: b.telefono, note: b.note })
       });
       return r.ok;
     }
@@ -248,6 +248,17 @@ document.addEventListener("visibilitychange", () => { if (document.hidden && vis
 const CONSENSO = "yugo-consenso"; // "si" = accetta anche il contatore anonimo delle visite, "no" = solo cookie tecnici
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* ok */ } };
+/* Locandine con il QR: yugosestri.com/qui/7 apre /?da=7. Serve solo a contare gli ordini e i tavoli che portano, mai chi è il cliente.
+   Vale finché il sito resta aperto; il telefono se lo ricorda per 7 giorni solo se ha accettato i cookie */
+let DA = (location.search.match(/[?&]da=([a-z0-9]{1,12})(?=&|$)/i) || [])[1] || "";
+if (DA) try { history.replaceState(history.state, "", location.pathname + location.search.replace(/[?&]da=[a-z0-9]{1,12}(?=&|$)/i, "").replace(/^&/, "?") + location.hash); } catch { /* frame senza history */ }
+function ricordaLocandina() {
+  if (lsGet(CONSENSO) !== "si") { try { localStorage.removeItem("yugo-da"); } catch { /* ok */ } return; }
+  if (DA) return store.set("yugo-da", { da: DA, quando: Date.now() });
+  const r = store.get("yugo-da", null);
+  if (r && /^[a-z0-9]{1,12}$/i.test(r.da) && Date.now() - r.quando < 7 * 864e5) DA = r.da;
+}
+ricordaLocandina();
 // aspetta che spariscano la scelta della lingua e l'animazione d'ingresso
 function dopoIngresso(fn) {
   const t = setInterval(() => {
@@ -275,6 +286,7 @@ function mostraCookie(forza) {
   d.addEventListener("click", (e) => {
     const b = e.target.closest("[data-ck]"); if (!b) return;
     lsSet(CONSENSO, b.dataset.ck);
+    ricordaLocandina();
     d.classList.remove("on"); setTimeout(() => d.remove(), 400);
     if (visitaInSospeso) contaVisita(true);
   });
@@ -1154,7 +1166,7 @@ function faseOrdine(o) {
 }
 /* La scena del viaggio (ristorante → motorino → casa) sta in viaggio.js e si scarica solo se c'è un ordine */
 function montaViaggi(dove, tutto) {
-  dove.querySelectorAll("[data-viaggio]").forEach((h) => import("./viaggio.js?v=90").then((m) => { if (h.isConnected && !h.firstChild) m.viaggio(h, Number(h.dataset.viaggio), tutto, h.dataset.modo); }).catch(() => {}));
+  dove.querySelectorAll("[data-viaggio]").forEach((h) => import("./viaggio.js?v=91").then((m) => { if (h.isConnected && !h.firstChild) m.viaggio(h, Number(h.dataset.viaggio), tutto, h.dataset.modo); }).catch(() => {}));
 }
 /* Riscrive un pezzo di pagina solo se è cambiato davvero: così le animazioni non ripartono ogni minuto */
 function scrivi(el, html, tutto) { if (el.__h === html) return; el.__h = html; el.innerHTML = html; montaViaggi(el, tutto); }
@@ -1544,7 +1556,7 @@ function disegnaCarrello() {
         nome: d.nome, telefono: d.telefono, ...(d.cr ? { codice: d.cr.codice } : {}), ...(REG && CARTA.codice ? { carta: CARTA.codice } : {}), ...(cBib ? { bibita: d.regalo || BIBITE[0] } : {}),
         note: (consegna && distForzato ? (distQui.numeroNo ? "⚠️ NUMERO CIVICO NON TROVATO nello stradario: verificare con il cliente. " : "⚠️ VIA NON TROVATA nello stradario: verificare con il cliente. ") : "") + (F && F.bibite ? `Bibite: ${(d.bibita || "").trim() || "Coca-Cola"}. ` : "") + d.note,
         righe: (F ? [{ n: null, nome: F.nome, prezzo: F.prezzo, q: 1 }] : []).concat(righeCarrello().map(({ n, nome, prezzo, q }) => ({ n, nome, prezzo: F ? 0 : prezzo, q }))) };
-      const res = DEMO ? { ok: true, numero: Math.floor(Math.random() * 90) + 10 } : await api("/ordine", { idToken: user && backend ? await backend.token().catch(() => "") : "", lang: (window.YUGO_I18N && window.YUGO_I18N.lang) || "it", ...ordine, ...(online ? { paga: "online", totale: tot } : {}) });
+      const res = DEMO ? { ok: true, numero: Math.floor(Math.random() * 90) + 10 } : await api("/ordine", { idToken: user && backend ? await backend.token().catch(() => "") : "", lang: (window.YUGO_I18N && window.YUGO_I18N.lang) || "it", ...(DA ? { da: DA } : {}), ...ordine, ...(online ? { paga: "online", totale: tot } : {}) });
       if (res.online) {   // si paga sulla pagina di Stripe: il carrello resta pieno finché il pagamento non è riuscito
         if (!/^https:\/\/checkout\.stripe\.com\//.test(res.url)) throw new Error("Il pagamento online non risponde: riprova tra poco o paga quando ricevi l'ordine.");
         store.set("yugo-pagamento", { id: res.id, quando: Date.now() });
@@ -2005,7 +2017,7 @@ function renderBooking(seServe) {
         b.notificato = await notifyTelegram(b);
       } else {
         /* Senza account: la richiesta va direttamente al ristorante */
-        if (!DEMO) await api("/prenotazione", { nome: b.nome, persone: b.persone, data: b.data, ora: b.ora, telefono: b.telefono, note: b.note, lang: (window.YUGO_I18N && window.YUGO_I18N.lang) || "it" });
+        if (!DEMO) await api("/prenotazione", { ...(DA ? { da: DA } : {}), nome: b.nome, persone: b.persone, data: b.data, ora: b.ora, telefono: b.telefono, note: b.note, lang: (window.YUGO_I18N && window.YUGO_I18N.lang) || "it" });
         b.notificato = true;
       }
       lastBooking = b;
@@ -2280,7 +2292,7 @@ async function start() {
   /* Natan tolto: avviaNatan(); */
   avviaRecensione();
   if (!ANTEPRIMA) {   // la domanda sui cookie arriva quando il cliente ha iniziato a usare il sito, così non copre i pulsanti
-    let fatto = false; const chiedi = () => { if (fatto) return; fatto = true; dopoIngresso(() => mostraCookie()); };
+    let fatto = false; const chiedi = () => { if (fatto) return; if (document.querySelector(".rec-sheet")) { setTimeout(chiedi, 2000); return; } fatto = true; dopoIngresso(() => mostraCookie()); };
     window.addEventListener("scroll", () => { if (scrollY > 260) chiedi(); }, { passive: true });
     document.addEventListener("click", (e) => { if (e.target.closest("[data-go]")) setTimeout(chiedi, 1500); });
     setTimeout(chiedi, 25000);
@@ -2290,6 +2302,7 @@ async function start() {
   if (INVITO) { go("invito", false); renderLanding(); }
   else go((VIEWS.includes(initial) || initial === "ordina") && initial !== "invito" ? initial : "home", false);
   avvisoIndirizzo();
+  apriVoto();
   controllaPagamento().catch(() => {});
   try {
     backend = DEMO ? demoBackend() : await firebaseBackend(CFG.firebase);
@@ -2346,6 +2359,12 @@ function avviaRecensione() {
     if (/^#?(ordina|prenota)$/.test(location.hash) && document.querySelector("#cart-bar:not([hidden])")) return;
     clearInterval(t); apriRecensione();
   }, 15000);
+}
+/* QR delle locandine: yugosestri.com/voto arriva qui con ?voto=1 e il voto al sito si apre subito */
+function apriVoto() {
+  if (!/[?&]voto=1/.test(location.search) || !WORKER) return;
+  try { history.replaceState(history.state, "", location.pathname + location.search.replace(/[?&]voto=1/, "").replace(/^&/, "?") + location.hash); } catch { /* frame senza history */ }
+  dopoIngresso(() => { if (!document.querySelector(".rec-sheet")) apriRecensione(); });
 }
 function apriRecensione() {
   const el = document.createElement("div");

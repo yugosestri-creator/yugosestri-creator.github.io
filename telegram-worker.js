@@ -164,7 +164,10 @@ const SCHEMA = [
   // ordini in attesa del pagamento online: diventano ordini veri (e arrivano su Telegram) solo quando Stripe conferma i soldi
   `CREATE TABLE IF NOT EXISTS ordini_attesa (id TEXT PRIMARY KEY, dati TEXT, cent INTEGER NOT NULL, stato TEXT NOT NULL DEFAULT 'attesa',
      sessione TEXT, pi TEXT, ordine INTEGER, risposta TEXT, lavora INTEGER, creato INTEGER NOT NULL)`,
-  `CREATE INDEX IF NOT EXISTS attesa_stato ON ordini_attesa (stato, creato)`
+  `CREATE INDEX IF NOT EXISTS attesa_stato ON ordini_attesa (stato, creato)`,
+  // locandine con il QR: quante volte si inquadrano e cosa portano, per giorno e per numero di locandina (vedi «Locandine con il QR»)
+  `CREATE TABLE IF NOT EXISTS locandine (giorno TEXT NOT NULL, posto TEXT NOT NULL, tipo TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, euro REAL NOT NULL DEFAULT 0, PRIMARY KEY (giorno, posto, tipo))`,
+  `CREATE TABLE IF NOT EXISTS locandine_posti (posto TEXT PRIMARY KEY, nome TEXT NOT NULL, creato TEXT)`
 ];
 const NUOVE_COLONNE = ["ALTER TABLE storico ADD COLUMN pers_pranzo INTEGER DEFAULT 0", "ALTER TABLE storico ADD COLUMN pers_cena INTEGER DEFAULT 0", "ALTER TABLE visite ADD COLUMN anonimi INTEGER NOT NULL DEFAULT 0", "ALTER TABLE visite ADD COLUMN ritorni INTEGER NOT NULL DEFAULT 0", "ALTER TABLE coupon ADD COLUMN tipo TEXT", "ALTER TABLE coupon ADD COLUMN premio TEXT", "ALTER TABLE ordini ADD COLUMN stato TEXT DEFAULT 'inviato'", "ALTER TABLE ordini ADD COLUMN nome TEXT",
   "ALTER TABLE ordini ADD COLUMN telefono TEXT", "ALTER TABLE ordini ADD COLUMN ora TEXT", "ALTER TABLE ordini ADD COLUMN lang TEXT",
@@ -178,7 +181,7 @@ const NUOVE_COLONNE = ["ALTER TABLE storico ADD COLUMN pers_pranzo INTEGER DEFAU
   "ALTER TABLE collab_uso ADD COLUMN ordine INTEGER", "ALTER TABLE collab_uso ADD COLUMN contato INTEGER NOT NULL DEFAULT 1",
   "ALTER TABLE ordini ADD COLUMN creatore TEXT",
   "ALTER TABLE ordini ADD COLUMN pagato REAL", "ALTER TABLE ordini ADD COLUMN pi TEXT", "ALTER TABLE ordini ADD COLUMN rimborso TEXT",
-  "ALTER TABLE ordini ADD COLUMN carta TEXT",
+  "ALTER TABLE ordini ADD COLUMN carta TEXT", "ALTER TABLE ordini ADD COLUMN da TEXT", "ALTER TABLE prenot ADD COLUMN da TEXT",
   "ALTER TABLE storico ADD COLUMN online REAL DEFAULT 0", "ALTER TABLE storico ADD COLUMN rimb REAL DEFAULT 0", "ALTER TABLE storico ADD COLUMN rimb_n INTEGER DEFAULT 0"];
 let schemaPronto = false;
 async function init(env) {
@@ -380,6 +383,7 @@ async function prenotazione(env, body, ip) {
     if (r) {
       const x = await env.DB.prepare("UPDATE prenot SET stato = 'annullata' WHERE id = ? AND stato NOT LIKE 'annullata%'").bind(r.id).run();
       if (!(x.meta && x.meta.changes)) return { ok: true, numero: r.id };   // era già annullata: niente secondo messaggio
+      await locandinaTogli(env, "prenot", r.id).catch(() => {});
       Object.assign(b, { nome: r.nome, persone: r.persone, data: r.data, ora: r.ora, telefono: r.telefono || "", note: r.note || "" });   // al ristorante arrivano i dati veri
     } else { await limite(env, "ann|" + u.uid, 3, 24); await segnaRichiesta(env, "ann|" + u.uid); }
   } else {
@@ -405,6 +409,7 @@ async function prenotazione(env, body, ip) {
     if (numero) await env.DB.prepare("DELETE FROM prenot WHERE id = ?").bind(numero).run();   // se il cliente riprova deve partire di nuovo, non sembrare un doppione
     throw new Errore("Telegram non ha accettato il messaggio", 502);
   }
+  if (!annulla) await locandinaSegna(env, "prenot", numero, postoDi(body.da), b.persone).catch(() => {});
   return { ok: true, numero };
 }
 
@@ -555,6 +560,7 @@ async function codiceCouponNuovo(env) {
 }
 /* Ordine annullato dal ristorante: lo sconto torna disponibile al cliente */
 async function ridaiSconto(env, id) {
+  await locandinaTogli(env, "ordini", id).catch(() => {});
   const o = await env.DB.prepare(`SELECT uid, sconto, carta FROM ordini WHERE id = ?`).bind(id).first();
   if (!o) return;
   if (o.carta) { await cartaDisfa(env, o.carta); await env.DB.prepare("UPDATE ordini SET carta = NULL WHERE id = ?").bind(id).run(); }
@@ -593,6 +599,41 @@ function minutiRoma(d = new Date()) {
 }
 
 /* ---------------- visite al sito e pulizia dei dati ---------------- */
+/* ---------------- Locandine con il QR ----------------
+   yugosestri.com/qui apre la Home, /qui/7 è la locandina numero 7, /google porta alla recensione su Google Maps, /voto apre il voto al sito.
+   Si contano le scansioni (per giorno e per numero) e gli ordini e i tavoli fatti nella stessa visita. Niente nomi, IP o cookie. */
+const postoDi = (x) => (/^[a-z0-9]{1,12}$/i.test(String(x ?? "")) ? String(x).toLowerCase().replace(/^0+(?=\d)/, "") : "");
+async function contaLocandina(env, posto, tipo, n = 1, euro = 0, giorno = "") {
+  await init(env);
+  await env.DB.prepare("INSERT INTO locandine (giorno, posto, tipo, n, euro) VALUES (?1, ?2, ?3, MAX(0, ?4), MAX(0, ?5)) ON CONFLICT (giorno, posto, tipo) DO UPDATE SET n = MAX(0, n + ?4), euro = MAX(0, euro + ?5)")
+    .bind(giorno || giornoOraRoma().giorno, posto, tipo, n, euro).run();
+}
+/* Un ordine o un tavolo arrivato da una locandina: si segna solo quando è andato a buon fine */
+async function locandinaSegna(env, tabella, id, da, valore) {
+  if (!da || !id) return;
+  await env.DB.prepare(`UPDATE ${tabella === "ordini" ? "ordini" : "prenot"} SET da = ? WHERE id = ?`).bind(da, id).run();
+  if (tabella === "ordini") await contaLocandina(env, da, "ordine", 1, valore);
+  else { await contaLocandina(env, da, "tavolo"); await contaLocandina(env, da, "persone", valore); }
+}
+/* Annullato: non conta più tra i risultati (una volta sola, perché il segno si toglie) */
+async function locandinaTogli(env, tabella, id) {
+  const ord = tabella === "ordini", r = await env.DB.prepare(`SELECT da, creato, ${ord ? "totale" : "persone"} AS v FROM ${ord ? "ordini" : "prenot"} WHERE id = ?`).bind(id).first();
+  if (!r || !r.da) return;
+  await env.DB.prepare(`UPDATE ${ord ? "ordini" : "prenot"} SET da = NULL WHERE id = ?`).bind(id).run();
+  const g = giornoOraRoma(new Date(r.creato)).giorno;
+  if (ord) await contaLocandina(env, r.da, "ordine", -1, -(Number(r.v) || 0), g);
+  else { await contaLocandina(env, r.da, "tavolo", -1, 0, g); await contaLocandina(env, r.da, "persone", -(Number(r.v) || 0), 0, g); }
+}
+async function statLocandine(env) {
+  const da30 = giornoOraRoma(new Date(Date.now() - 29 * 864e5)).giorno;
+  const [tot, mese, nomi, inizio] = await Promise.all([
+    env.DB.prepare("SELECT posto, tipo, SUM(n) AS n, SUM(euro) AS euro FROM locandine GROUP BY posto, tipo").all(),
+    env.DB.prepare("SELECT tipo, SUM(n) AS n, SUM(euro) AS euro FROM locandine WHERE giorno >= ? GROUP BY tipo").bind(da30).all(),
+    env.DB.prepare("SELECT posto, nome FROM locandine_posti").all(),
+    env.DB.prepare("SELECT MIN(giorno) AS g FROM locandine").first()
+  ]);
+  return { tot: tot.results || [], mese: mese.results || [], nomi: Object.fromEntries((nomi.results || []).map((x) => [x.posto, x.nome])), dal: (inizio && inizio.g) || null };
+}
 const GIORNI_VISITE = 30; // i conteggi delle visite si tengono 30 giorni
 const GIORNI_ORDINI = 14; // gli ordini da casa si tengono 14 giorni
 function giornoOraRoma(d = new Date()) {
@@ -813,7 +854,7 @@ async function controllaOrdine(env, body, ip) {
   const menoCr = cr ? Math.min(cr.sconto || 0, Math.round((sub - meno) * 100) / 100) : 0;
   const tot = Math.round((sub - meno - menoCr) * 100) / 100;
   if (u.ospite) await segnaRichiesta(env, ip);   // si contano solo le richieste giuste: chi sbaglia un campo non resta bloccato
-  return { u: { uid: u.uid, email: u.email || "" }, o, righe, consegna, data, sub, sconto, meno, menoCr, tot, lontano, carta, lang: pulisci(body.lang, 5) || "it",
+  return { u: { uid: u.uid, email: u.email || "" }, o, righe, consegna, data, sub, sconto, meno, menoCr, tot, lontano, carta, da: postoDi(body.da), lang: pulisci(body.lang, 5) || "it",
     cr: cr ? { id: cr.id, codice: cr.codice, perc: cr.perc, conta: cr.conta } : null };
 }
 const giorniDaOggi = (data) => Math.round((Date.parse(data + "T00:00:00Z") - Date.parse(oggiRomaISO() + "T00:00:00Z")) / 86400e3);
@@ -885,6 +926,7 @@ function testoOrdine(d, numero, pag) {
 async function chiudiOrdine(env, d, numero, pag) {
   const { u, o, sconto, meno, menoCr, tot, cr, data } = d;
   if (cr) await collabRegistra(env, cr, { giorno: data, importo: tot, persone: 1, nota: `Ordine n. ${numero}`, ordine: numero }).catch(() => {});
+  await locandinaSegna(env, "ordini", numero, d.da, tot).catch(() => {});
   const c = d.carta && CARTA ? await cartaTimbra(env, d.carta, numero).catch(() => null) : null;
   return { ok: true, numero, totale: tot, sconto: sconto ? { tipo: sconto.tipo, perc: sconto.perc || 0, meno } : null, creatore: cr ? { codice: cr.codice, meno: menoCr } : null,
     ...(c ? { carta: { ...c, bibita: d.carta.usaBibita ? d.carta.bibita || "a scelta" : "" } } : {}), ...(pag ? { pagato: pag.euro, prova: !!pag.prova } : {}) };
@@ -1303,7 +1345,7 @@ async function comando(env, msg) {
     if (!r) return rispondi(`Non trovo ${ordine ? "l'ordine" : "la prenotazione"} ${m[1]}${id}.\n找不到 ${m[1]}${id}。`);
     if (/annullat/.test(r.stato || "")) return rispondi(`${m[1]}${id} è già annullat${ordine ? "o" : "a"}.\n${m[1]}${id} 已取消。`);
     await env.DB.prepare(`UPDATE ${ordine ? "ordini" : "prenot"} SET stato = 'annullata_ristorante' WHERE id = ?`).bind(id).run();
-    if (ordine) await ridaiSconto(env, id);
+    if (ordine) await ridaiSconto(env, id); else await locandinaTogli(env, "prenot", id).catch(() => {});
     const rimb = ordine ? await rimborsa(env, r) : null;
     const quando = ordine ? `n. ${id}${r.ora ? " (" + r.ora + ")" : ""}` : `${r.data.split("-").reverse().join("/")} ${r.ora}`;
     const email = await avvisaCliente(env, r.email, r.lang || "it", ordine, quando);
@@ -1681,7 +1723,7 @@ async function gestDati(env, body) {
   const collab = []; for (const c of cl.results || []) collab.push(await collabRiepilogo(env, c));
   const storico = await env.DB.prepare("SELECT giorno, visite, ritorni, ordini, incasso, consegne, ritiri, annullati, prenot, persone, pers_pranzo, pers_cena FROM storico ORDER BY giorno").all().catch(() => ({ results: [] }));
   const carta = CARTA ? { regole: CARTA, ...(await env.DB.prepare("SELECT COUNT(*) AS clienti, COALESCE(SUM(totale), 0) AS timbri, COALESCE(SUM(bibite), 0) AS bibite, COALESCE(SUM(sconti), 0) AS sconti FROM carta").first().catch(() => ({}))) } : null;
-  return { ok: true, carta, prenot: prenot.results || [], ordini: ordini.results || [], follower: follower.results || [], eventi: eventi.results || [], visite: await statVisite(env).catch(() => null), storico: storico.results || [], collab, recensioni: rec.results || [], seguaci: (seg.results || []).map((x) => ({ codice: x.codice, stato: x.stato, creato: x.creato, usato: x.usato, profili: profiliSegui(x.uid) })) };
+  return { ok: true, carta, prenot: prenot.results || [], ordini: ordini.results || [], follower: follower.results || [], eventi: eventi.results || [], visite: await statVisite(env).catch(() => null), locandine: await statLocandine(env).catch(() => null), storico: storico.results || [], collab, recensioni: rec.results || [], seguaci: (seg.results || []).map((x) => ({ codice: x.codice, stato: x.stato, creato: x.creato, usato: x.usato, profili: profiliSegui(x.uid) })) };
 }
 
 /* ---------------- 💶 Soldi: incassi del sito e bonifici di Stripe ----------------
@@ -1892,6 +1934,13 @@ async function gestAzione(env, body) {
     const { guad, contato } = await collabRegistra(env, c, { giorno, importo, persone, nota: pulisci(body.nota, 120) });
     return { ok: true, nome: c.nome, guad, perc: c.perc, contato };
   }
+  if (az === "locandina-nome") {   // «la numero 7 è all'Hotel tal dei tali»; nome vuoto = si toglie
+    const posto = postoDi(body.posto), nome = pulisci(body.nome, 60);
+    if (!posto) throw new Errore("Scrivi il numero della locandina.");
+    if (nome) await env.DB.prepare("INSERT INTO locandine_posti (posto, nome, creato) VALUES (?1, ?2, ?3) ON CONFLICT (posto) DO UPDATE SET nome = ?2").bind(posto, nome, adessoISO()).run();
+    else await env.DB.prepare("DELETE FROM locandine_posti WHERE posto = ?").bind(posto).run();
+    return { ok: true, messaggio: nome ? "Nome salvato" : "Nome tolto" };
+  }
   if (az === "collab-uso-elimina") {
     await env.DB.prepare("DELETE FROM collab_uso WHERE id = ?").bind(id).run();
     return { ok: true };
@@ -1901,6 +1950,7 @@ async function gestAzione(env, body) {
     if (!r) throw new Errore("Prenotazione non trovata.", 404);
     if (/annullat/.test(r.stato || "")) return { ok: true, gia: true }; // già annullata: niente doppi avvisi
     await env.DB.prepare("UPDATE prenot SET stato = 'annullata_ristorante' WHERE id = ?").bind(id).run();
+    await locandinaTogli(env, "prenot", id).catch(() => {});
     await avvisaCliente(env, r.email, "it", false, `${r.data.split("-").reverse().join("/")} ${r.ora}`);
     await notifica(env, r.uid, "Prenotazione annullata", `Il ristorante ha annullato la tua prenotazione del ${r.data.split("-").reverse().join("/")} alle ${r.ora}. Per info: 0185 177 1400.`);
     await tg(env, testoModifica(r, false, null));
@@ -2333,12 +2383,20 @@ async function libreria(url) {
   }
   return new Response(null, { status: 502, headers: { ...SICUREZZA, "Cache-Control": "no-store" } });
 }
-async function pagina(request, env, url) {
+const PROGRAMMI = /bot|crawl|spider|preview|headless|lighthouse|facebookexternalhit|whatsapp|telegram|curl|wget|python/i;   // non sono persone: non si contano
+async function pagina(request, env, url, ctx) {
   if (url.hostname === "www." + DOMINIO) return Response.redirect("https://" + DOMINIO + url.pathname + url.search, 301);
   const invito = url.pathname.match(/^\/invito\/([A-Za-z0-9]{2,20})\/?$/i);
   if (invito) return Response.redirect(`${url.origin}/?invito=${invito[1].toUpperCase()}`, 302);
   const breve = { "/casa": "/#ordina", "/ordina": "/#ordina", "/prenota": "/#prenota", "/menu": "/#menu" }[url.pathname.toLowerCase().replace(/\/$/, "")];
   if (breve) return new Response(null, { status: 302, headers: { ...SICUREZZA, Location: url.origin + breve, "Cache-Control": "no-store" } });   // indirizzi corti per locandine e QR
+  const qr = url.pathname.match(/^\/(qui|google|voto)(?:\/([a-z0-9]{1,12}))?\/?$/i);   // locandine con il QR (stampate: non cambiare questi indirizzi)
+  if (qr) {
+    const tipo = qr[1].toLowerCase(), posto = postoDi(qr[2]) || "qui", ua = request.headers.get("User-Agent") || "";
+    if (request.method === "GET" && ua && !PROGRAMMI.test(ua)) { const c = contaLocandina(env, posto, tipo).catch(() => {}); if (ctx && ctx.waitUntil) ctx.waitUntil(c); else await c; }
+    const dove = tipo === "google" && RIST.googleRecensioni ? RIST.googleRecensioni : `${url.origin}/?${tipo === "voto" ? "voto=1&" : ""}da=${posto}`;
+    return new Response(null, { status: 302, headers: { ...SICUREZZA, Location: dove, "Cache-Control": "no-store" } });
+  }
   let p = url.pathname === "/" ? "/index.html" : url.pathname, stato = 200;
   if (/^\/[a-z0-9-]+$/i.test(p)) {   // /gestore → /gestore.html, /pranzo → /pranzo.pdf
     for (const est of [".html", ".pdf"]) if ((await env.ASSETS.fetch(new Request(url.origin + p.toLowerCase() + est, { method: "HEAD" }))).ok) return Response.redirect(url.origin + p.toLowerCase() + est + url.search, 302);
@@ -2361,7 +2419,7 @@ async function pagina(request, env, url) {
 // richieste delicate: al massimo 12 al minuto per ogni connessione
 const DELICATE = /^\/($|prenotazione$|ordine($|\/)|otp\/|gestore\/(login|sblocca|nuovo-codice)$|collab\/|promo\/(follow|social|iscrivi)$|segui$|recensione$|setup$|push\/|natan-(pc|mac)$)/;
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (env.TELEGRAM_TOKEN) env = { ...env, TELEGRAM_TOKEN: String(env.TELEGRAM_TOKEN).replace(/\s+/g, "") };
     const url = new URL(request.url), sito = !/\.workers\.dev$/.test(url.hostname), origine = request.headers.get("Origin") || "";
     const permessa = ORIGINI.includes(origine) || origine === url.origin;
@@ -2395,7 +2453,7 @@ export default {
         if (url.pathname === "/natan-pc" || url.pathname === "/natan-mac") return json(await natanComputer(env, request, url.pathname.slice(7)));
         if (url.pathname === "/push/chiave") return json({ ok: true, chiave: (await vapid(env)).pub });
         if (LIBRERIE[url.pathname]) return await libreria(url);
-        if (sito && env.ASSETS) return await pagina(request, env, url);
+        if (sito && env.ASSETS) return await pagina(request, env, url, ctx);
         return json({ ok: true, servizio: "Yugo – bot e promo" });
       }
       if (request.method !== "POST") return json({ errore: "Metodo non permesso" }, 405);

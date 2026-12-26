@@ -72,6 +72,7 @@
   .leg span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
   .ore > span { display: flex; flex-direction: column-reverse; height: 100%; justify-content: flex-start; } .ore > span i { border-radius: 0; } .ore > span i:last-child { border-radius: 3px 3px 0 0; }
   .vg small { color: var(--muted); }
+  .loc-r { padding: 9px 0; border-bottom: 1px solid var(--line); } .loc-r p { margin: 0; } .loc-r .meta { margin-top: 2px; }
   .vg > span:last-child { text-align: right; white-space: nowrap; }
   .ore { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; align-items: end; height: 120px; margin-top: 10px; }
   .ore i { display: block; background: var(--gold); position: relative; }
@@ -181,7 +182,7 @@
 <body>
 <div id="app"></div>
 <div class="toast" id="toast"></div>
-<script src="config.js?v=90"></script>
+<script src="config.js?v=91"></script>
 <script>
 const WORKER = /(^|\.)yugosestri\.com$/.test(location.hostname) ? location.origin : "https://yugo-bot.yugosestri.workers.dev";
 const $ = (q) => document.querySelector(q);
@@ -321,7 +322,7 @@ function bindHome() {
   if (tab === "visite") {
     document.querySelectorAll("[data-am]").forEach((b) => b.onclick = () => { viewAndamento.m = b.dataset.am; render(); });
     document.querySelectorAll("[data-ap]").forEach((b) => b.onclick = () => { viewAndamento.p = b.dataset.ap; viewAndamento.i = null; render(); });
-    bindAndamento();
+    bindAndamento(); bindLocandine();
     const c = document.getElementById("and-csv"); if (c) c.onclick = scaricaStorico;
   }
 }
@@ -808,6 +809,53 @@ function scaricaStorico() {
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
   a.download = `yugo-storico-${iso(new Date())}.csv`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
+/* ---------- 📄 Locandine con il QR: chi le inquadra e che cosa portano ---------- */
+function contiLocandine() {
+  const L = dati.locandine || {}, per = {};
+  (L.tot || []).forEach((x) => { (per[x.posto] = per[x.posto] || {})[x.tipo] = x; });
+  Object.keys(L.nomi || {}).forEach((p) => { per[p] = per[p] || {}; });
+  const v = (p, t, k = "n") => Number(per[p] && per[p][t] && per[p][t][k]) || 0;
+  const righe = Object.keys(per).map((p) => ({ p, nome: (L.nomi || {})[p] || (p === "qui" ? "Senza numero" : /^\d+$/.test(p) ? "Locandina " + p : p[0].toUpperCase() + p.slice(1)), viste: v(p, "qui"), google: v(p, "google"), voto: v(p, "voto"), ordini: v(p, "ordine"), euro: v(p, "ordine", "euro"), tavoli: v(p, "tavolo"), persone: v(p, "persone") }))
+    .sort((a, b) => b.viste - a.viste || a.p.localeCompare(b.p, "it", { numeric: true }));
+  const tot = (k) => righe.reduce((a, r) => a + r[k], 0);
+  return { righe, tot, dal: L.dal || null };
+}
+function viewLocandine() {
+  if (!dati.locandine) return "";
+  const { righe, tot, dal } = contiLocandine();
+  return `<div class="card"><h3>📄 Locandine con il QR <small class="meta">二维码传单</small></h3>
+    <p class="meta">Quella in vetrina e quelle per hotel, bar e negozi.${dal ? ` Contate dal ${esc(new Date(dal + "T12:00").toLocaleDateString("it-IT", { day: "numeric", month: "long", year: "numeric" }))}.` : " Nessuno le ha ancora inquadrate."}</p>
+    <div class="stat4" style="margin:10px 0 0">
+      <div><b>${tot("viste")}</b><span>Inquadrate · 扫码</span></div>
+      <div><b>${tot("ordini")}</b><span>Ordini · ${slE(tot("euro"))}</span></div>
+      <div><b>${tot("tavoli")}</b><span>Tavoli · ${plur(tot("persone"), "persona", "persone")}</span></div>
+      <div><b>${tot("google")}</b><span>Verso Google Maps</span></div>
+    </div>
+    ${righe.map((r) => `<div class="loc-r"><p><strong>${esc(r.nome)}</strong>${(dati.locandine.nomi || {})[r.p] ? ` <small class="meta">n. ${esc(r.p)}</small>` : ""}</p>
+      <p class="meta">${[plur(r.viste, "inquadrata", "inquadrate"), `${plur(r.ordini, "ordine", "ordini")}${r.ordini ? ` (${slE(r.euro)})` : ""}`, `${plur(r.tavoli, "tavolo", "tavoli")}${r.tavoli ? ` (${plur(r.persone, "persona", "persone")})` : ""}`, `${r.google} verso Google Maps`, plur(r.voto, "voto al sito aperto", "voti al sito aperti")].join(" · ")}</p></div>`).join("")}
+    <div class="field" style="margin-top:12px"><label for="lo-n">Numero scritto sulla locandina</label><input id="lo-n" inputmode="numeric" maxlength="12" placeholder="es. 7"></div>
+    <div class="field"><label for="lo-nome">Dove l'hai messa</label><input id="lo-nome" maxlength="60" placeholder="es. Hotel vicino al mare"></div>
+    <div class="row"><button class="b gold" id="lo-ok">Salva il posto</button>${tot("viste") ? `<button class="b" id="lo-img">📸 Immagine con i risultati</button>` : ""}</div>
+    <p class="hint">Contano gli ordini e i tavoli fatti dal telefono che ha inquadrato la locandina. Chi poi telefona o entra e basta non si può contare, quindi i risultati veri sono un po' più alti. L'immagine non mostra gli incassi.</p></div>`;
+}
+function bindLocandine() {
+  const ok = $("#lo-ok"); if (!ok) return;
+  ok.onclick = () => { const posto = $("#lo-n").value.trim(), nome = $("#lo-nome").value.trim(); if (!/^[a-z0-9]{1,12}$/i.test(posto)) return toast("Scrivi il numero della locandina."); azione("locandina-nome", { posto, nome }); };
+  const im = $("#lo-img"); if (im) im.onclick = immagineLocandine;
+}
+/* Un'immagine da far vedere: solo quante persone, ordini e tavoli, mai i soldi del ristorante */
+function immagineLocandine() {
+  const { righe, tot, dal } = contiLocandine(), W = 1080, H = 1350, c = document.createElement("canvas"); c.width = W; c.height = H;
+  const g = c.getContext("2d"), F = (px, w = 800) => `${w} ${px}px "Helvetica Neue", Arial, "Segoe UI", sans-serif`, SAL = "#FF6A3A";
+  const t = (s, x, y, px, col = "#000", w = 800, a = "left") => { g.font = F(px, w); g.fillStyle = col; g.textAlign = a; g.fillText(s, x, y); };
+  g.fillStyle = "#fff"; g.fillRect(0, 0, W, H); g.lineWidth = 10; g.strokeStyle = "#000"; g.strokeRect(45, 45, W - 90, H - 90);
+  t("Locandine Yugo", 100, 165, 74); const giorni = dal ? Math.max(1, Math.round((new Date(iso(new Date()) + "T12:00") - new Date(dal + "T12:00")) / 864e5) + 1) : 1;
+  t(`Risultati in ${plur(giorni, "giorno", "giorni")}${righe.length > 1 ? ` · ${righe.filter((r) => r.viste).length || righe.length} posti` : ""}`, 100, 225, 38, "#444", 500);
+  g.fillStyle = "#000"; g.fillRect(50, 275, W - 100, 400); t(String(tot("viste")), 100, 520, 260, SAL); t("volte inquadrate con il telefono", 104, 605, 44, "#fff", 600);
+  [["ordini", "ordini dal sito"], ["tavoli", "tavoli prenotati"], ["persone", "persone a tavola"], ["google", "verso Google Maps"]].forEach(([k, l], i) => { const x = 100 + (i % 2) * 460, y = 820 + (i > 1 ? 230 : 0); t(String(tot(k)), x, y, 130); t(l, x + 4, y + 52, 36, "#444", 500); });
+  t("yugosestri.com", 100, 1240, 44, SAL); t(new Date().toLocaleDateString("it-IT", { day: "numeric", month: "long", year: "numeric" }), W - 100, 1240, 34, "#444", 500, "right");
+  c.toBlob((b) => { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = `yugo-locandine-${iso(new Date())}.png`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }, "image/png");
+}
 function viewVisite() {
   const V = dati.visite;
   if (!V) return `<div class="empty">Statistiche non ancora disponibili. Riprova tra poco.</div>`;
@@ -825,6 +873,7 @@ function viewVisite() {
   const lingue = Object.entries(V.lingue || {}).sort((a, b) => b[1] - a[1]);
   const totL = lingue.reduce((a, x) => a + x[1], 0) || 1;
   return `${viewAndamento()}
+    ${viewLocandine()}
     <div class="stat4">
       <div><b>${giorno(V.oggi).n}</b><span>Oggi · <span style="color:#2f7de1">${giorno(V.oggi).ritorni} tornati</span></span></div>
       <div><b>${lista[1].n}</b><span>Ieri · <span style="color:#2f7de1">${lista[1].ritorni} tornati</span></span></div>
